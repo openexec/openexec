@@ -1,4 +1,4 @@
-# Incident 7673: openexec-ci
+# Incident 0a70bbe6f8d1d086158551e0225cc1e2:7673: openexec-ci
 
 Observed at: 2026-11-27T21:36:23.843546408Z; JSON observation failed, exit -1, timedOut=false, truncated=false.
 Hosted run: Retrieved 2026-11-28T17:37–17:44Z; latest main CI was scheduled run 45196574141, created 2026-11-23T14:39:36Z, completed cancelled 2026-11-24T14:39:38Z, head 4676030c7f8868782261631d1fb064dab9de7596; it was also latest at the incident time among the returned 30 runs.
@@ -15,6 +15,8 @@ Verification: No originally failing step could be identified: the latest run had
 - `npm ci` in `ui/`: sandbox network policy blocked registry.npmjs.org. `npm ci --offline` in `ui/`: exit 0, 384 packages. Host `npm --prefix ui ci`: exit 0, 384 packages, audit reported 26 vulnerabilities; no audit fix was applied.
 - Host `npm --prefix ui run build`: exit 0. Host `go build -tags ui_dist -o /tmp/openexec-7673 ./cmd/openexec`: exit 0.
 - `npx vitest run --fileParallelism=false` in `ui/`: exit 0, 44 files and 661 tests passed. An earlier host `npm --prefix ui exec -- vitest run --fileParallelism=false` ran from the repository root rather than the workflow working directory and failed with `document is not defined` (590 failures); it did not load the UI configuration and is not a CI reproduction.
+- Unchanged incident verification script (`bash /tmp/incident-7673-check.sh`): exit 0; channel declaration and CI/compatibility tests passed, and all 18 workspace-search negative controls failed as expected.
+- Host declared `test` (`[ -e ui/node_modules ] || (cd ui && npm ci); make test`): exit 2 on 2026-11-28; `go test ./...` failed at `TestD26PrivateOccurrenceEvidence` with `required private artifact unavailable or malformed`. The prescribed authentic capture is unavailable; its provisioning is outside this incident and requires the owner to obtain the authentic file as documented in `docs/D26_CAPTURE_PROVISIONING.md`. No test was weakened.
 - `go mod download`: exit 0. Host declared `go-test ./...`: exit 1; `TestD26PrivateOccurrenceEvidence` reported `required private artifact unavailable or malformed`; other listed packages passed or had no tests. Host declared `go-test -v ./pkg/execution -run TestD26PrivateOccurrenceEvidence`: exit 1 with the same message. `docs/D26_CAPTURE_PROVISIONING.md` documents this private capture requirement. This failure is not tied to the cancelled job, which ran no steps.
 - `python3 scripts/verify-workspace-search.py` and host declared `verify-workspace-search`: exit 0; all 18 guard-removal negative controls produced expected runtime failures.
 - Host declared `compat-test` (`make compat-test`): exit 0; compatibility regression tests passed.
