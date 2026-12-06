@@ -204,3 +204,19 @@ Method: content hash (SHA-256) only, never filename.
   capture criteria. A later pass with host read authority should hash those
   areas and archive members (excluding credential members) in scratch space
   outside the repo.
+
+### Third pass (2026-12-06, renewed approach): durable-runner sweep refused
+
+- The renewal asked for the bounded sweep (files of 64 MiB or more, archive
+  members, run-request storage) to be run through the durable job runner. The
+  pass wrote a scratch hashing script outside the repository (credential
+  members not opened, symlinks not followed) and tried to start it with
+  `job_runner.py start` through `run_command`. The console refused it: the
+  runner script "is not a script of the task's checkout". The scratch script
+  was deleted; nothing was hashed and nothing was copied.
+- Counts from this pass: files hashed 0, archive members hashed 0, errors 0
+  (nothing ran). Earlier counts are unchanged. Every area listed as
+  unsearched above is still unsearched, so absence there is **unknown**.
+- Criterion 1 stays **unmet**. No pass is claimed for the parent's capture
+  criteria, and this refusal is not proof of absence. The sweep needs a run
+  with authority to start the runner, or an owner-started job.
