@@ -117,9 +117,9 @@ Same sought hash. Nothing was extracted, hashed or copied; names only.
   unsearched. Absence there is unknown.
 
 Outcome: no source found; criteria 1 and 2 are unmet and not claimed. The
-owner accepted the written refusal as final if no copy is found (decision
-`d26-unrecoverable-capture-path`). Nothing was synthesized; no test, hash or
-testdata changed.
+supervisor's default on the open question `d26-unrecoverable-capture-path`
+is to accept this written refusal; the owner has not answered it. Nothing was
+synthesized; no test, hash or testdata changed.
 
 ## Not searched, therefore unknown
 
