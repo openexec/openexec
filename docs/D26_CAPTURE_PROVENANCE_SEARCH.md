@@ -100,9 +100,12 @@ Same sought hash. Nothing was extracted, hashed or copied; names only.
   archives (daily 20261107–20261206, hourly 20261203T150904Z–20261206T140934Z)
   were opened with Python `tarfile` and their member names listed. Every one
   holds exactly four entries (`.`, `./env`, `./auth.json`, `./state.json`);
-  zero names contain `run-requests` or `d26bd137`. The backup job therefore
-  never captured `run-requests`, so these archives cannot hold the capture,
-  even though the earlier note covered only the two 20261031/20261101 members.
+  zero names contain `run-requests` or `d26bd137`. This is a name inventory
+  only. It shows no `run-requests` path in those archives; it does **not**
+  show the capture is absent, because member contents were not hashed and a
+  capture could sit inside a member under another name (for example inside
+  `state.json`). Whether the archives contain it is unknown. Two members are
+  credential files and were deliberately not opened.
 - `/mnt/data1/backups/juridic`: `laki.db` (a 558 MB database for another
   project) and `backend-code`; no relation to run requests, not searched
   further.
@@ -182,3 +185,22 @@ Method: content hash (SHA-256) only, never filename.
   refusal stays and the focused gate stays red until a genuine capture
   reappears. Nothing was created, copied or synthesized, and
   `scripts/provision-d26-capture.sh` was not run.
+
+### Correction and retry (second pass of this follow-up, 2026-12-06)
+
+- The earlier inference above that the archives "cannot hold the capture" came
+  from member names, not member hashes. It is withdrawn: observed is the name
+  inventory; unknown is the contents.
+- Retry through the console's `run_command` (`sha256sum` of the capture path;
+  `find -size +64M` hashing of the wide roots) was refused again as outside
+  this task's authority (the capture path and `-exec` are both rejected), and
+  `run_declared_check` offers only compat-test, go-test, go-vet, lint, test and
+  verify-workspace-search, none of which can hash host paths. No new search
+  could be run, so the counts above are unchanged and the remaining areas
+  stay **unsearched**.
+- Not exhaustive: the extended search the contract asked for (large files,
+  archive members, other worktrees, run-request storage, `/tmp`) is **not
+  done**. Criterion 1 stays unmet; no pass is claimed for the parent's
+  capture criteria. A later pass with host read authority should hash those
+  areas and archive members (excluding credential members) in scratch space
+  outside the repo.
