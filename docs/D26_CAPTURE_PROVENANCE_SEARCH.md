@@ -91,6 +91,36 @@ is a filename inventory only. Fresh whole-member archive hashes are separate new
 measurements, not included; two members are credential files whose hashes and
 bytes are deliberately not published.
 
+## Additional search, 2026-12-06 (follow-up task 802ba34b9f0c)
+
+Same sought hash. Nothing was extracted, hashed or copied; names only.
+
+- `Read` of the capture path: `File does not exist`.
+- `/mnt/data1/backups/agent-console/{daily,hourly}`: all 102 `*.tar.gz`
+  archives (daily 20261107–20261206, hourly 20261203T150904Z–20261206T140934Z)
+  were opened with Python `tarfile` and their member names listed. Every one
+  holds exactly four entries (`.`, `./env`, `./auth.json`, `./state.json`);
+  zero names contain `run-requests` or `d26bd137`. The backup job therefore
+  never captured `run-requests`, so these archives cannot hold the capture,
+  even though the earlier note covered only the two 20261031/20261101 members.
+- `/mnt/data1/backups/juridic`: `laki.db` (a 558 MB database for another
+  project) and `backend-code`; no relation to run requests, not searched
+  further.
+- Focused gate, `go test ./pkg/execution -run TestD26 -v` through the declared
+  `go-test` check: `TestD26PrivateOccurrenceEvidence` **FAIL** (not skip) with
+  the fixed message `required private artifact unavailable or malformed`; the
+  other `TestD26*` tests pass. Criterion 2 is therefore **not met**.
+- Still not searchable by this pass: this unattended task may not run
+  commands against `/home/perttu/.agent-console` or the `run-requests`
+  store's own retention records (refused as outside the checkout), so the 131
+  over-64 MiB files there, `/tmp`, other hosts and off-host storage remain
+  unsearched. Absence there is unknown.
+
+Outcome: no source found; criteria 1 and 2 are unmet and not claimed. The
+owner accepted the written refusal as final if no copy is found (decision
+`d26-unrecoverable-capture-path`). Nothing was synthesized; no test, hash or
+testdata changed.
+
 ## Not searched, therefore unknown
 
 - Files over 64 MiB (131 + 360 + 85 across the three wide roots), counted, not
