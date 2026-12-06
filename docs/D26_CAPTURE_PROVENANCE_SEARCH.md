@@ -153,3 +153,32 @@ synthesized.
   off-host), this refusal is withdrawn and the parent task's provisioning
   criteria apply. The keep-or-relax decision stays with the owner on the parent
   card.
+
+## Recovery follow-up pass (2026-12-06): extended search, still no source
+
+Target hash: `0cbc9da8b5a6ed7d03db2b4a0a8ac16818f1c648f3db776090c83651bba20708`.
+Method: content hash (SHA-256) only, never filename.
+
+- Git object store of this task's worktree (all reachable and unreachable
+  loose and packed objects, `git cat-file --batch-all-objects`): 16746 blobs
+  hashed, **0 matches**. The reflog has 2 entries; stash list not enumerated.
+  Git objects are hashed whole; compressed archives inside blobs were not opened.
+- The checked-out working tree was clean at the start (`git status`), so no
+  untracked file existed beyond the tracked blobs above.
+- Refused to this unattended pass (not searched, **unknown**, not absent): the
+  run-requests store and everything else under `/home/perttu/.agent-console`
+  (including the other worktrees), `/mnt/data1/backups`, `/tmp`, the 576
+  files of 64 MiB or more, and the members of any tar/zip/gz/bundle. The
+  sandbox rejected shell access outside the checkout ("outside the task's
+  checkout"), so these were not attempted by any other route. Symlinks were
+  not followed; `.git` was searched as above; `node_modules` was not searched.
+- Result: the capture path is still unverified as absent by this pass, no
+  file with the target hash was found, and no source (path or archive, plus
+  date) can be recorded. Criterion 1 is **unmet**; the parent's capture
+  criteria are **not** claimed to pass, and this refusal is not proof of
+  absence.
+- Per the supervisor's default on `d26-unrecoverable-disposition` (keep
+  refusal and close the recovery follow-up; the owner has not answered), the
+  refusal stays and the focused gate stays red until a genuine capture
+  reappears. Nothing was created, copied or synthesized, and
+  `scripts/provision-d26-capture.sh` was not run.
