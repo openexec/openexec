@@ -91,6 +91,39 @@ is a filename inventory only. Fresh whole-member archive hashes are separate new
 measurements, not included; two members are credential files whose hashes and
 bytes are deliberately not published.
 
+## Additional search, 2026-12-06 (follow-up task 802ba34b9f0c)
+
+Same sought hash. Nothing was extracted, hashed or copied; names only.
+
+- `Read` of the capture path: `File does not exist`.
+- `/mnt/data1/backups/agent-console/{daily,hourly}`: all 102 `*.tar.gz`
+  archives (daily 20261107–20261206, hourly 20261203T150904Z–20261206T140934Z)
+  were opened with Python `tarfile` and their member names listed. Every one
+  holds exactly four entries (`.`, `./env`, `./auth.json`, `./state.json`);
+  zero names contain `run-requests` or `d26bd137`. This is a name inventory
+  only. It shows no `run-requests` path in those archives; it does **not**
+  show the capture is absent, because member contents were not hashed and a
+  capture could sit inside a member under another name (for example inside
+  `state.json`). Whether the archives contain it is unknown. Two members are
+  credential files and were deliberately not opened.
+- `/mnt/data1/backups/juridic`: `laki.db` (a 558 MB database for another
+  project) and `backend-code`; no relation to run requests, not searched
+  further.
+- Focused gate, `go test ./pkg/execution -run TestD26 -v` through the declared
+  `go-test` check: `TestD26PrivateOccurrenceEvidence` **FAIL** (not skip) with
+  the fixed message `required private artifact unavailable or malformed`; the
+  other `TestD26*` tests pass. Criterion 2 is therefore **not met**.
+- Still not searchable by this pass: this unattended task may not run
+  commands against `/home/perttu/.agent-console` or the `run-requests`
+  store's own retention records (refused as outside the checkout), so the 131
+  over-64 MiB files there, `/tmp`, other hosts and off-host storage remain
+  unsearched. Absence there is unknown.
+
+Outcome: no source found; criteria 1 and 2 are unmet and not claimed. The
+supervisor's default on the open question `d26-unrecoverable-capture-path`
+is to accept this written refusal; the owner has not answered it. Nothing was
+synthesized; no test, hash or testdata changed.
+
 ## Not searched, therefore unknown
 
 - Files over 64 MiB (131 + 360 + 85 across the three wide roots), counted, not
@@ -123,3 +156,67 @@ synthesized.
   off-host), this refusal is withdrawn and the parent task's provisioning
   criteria apply. The keep-or-relax decision stays with the owner on the parent
   card.
+
+## Recovery follow-up pass (2026-12-06): extended search, still no source
+
+Target hash: `0cbc9da8b5a6ed7d03db2b4a0a8ac16818f1c648f3db776090c83651bba20708`.
+Method: content hash (SHA-256) only, never filename.
+
+- Git object store of this task's worktree (all reachable and unreachable
+  loose and packed objects, `git cat-file --batch-all-objects`): 16746 blobs
+  hashed, **0 matches**. The reflog has 2 entries; stash list not enumerated.
+  Git objects are hashed whole; compressed archives inside blobs were not opened.
+- The checked-out working tree was clean at the start (`git status`), so no
+  untracked file existed beyond the tracked blobs above.
+- Refused to this unattended pass (not searched, **unknown**, not absent): the
+  run-requests store and everything else under `/home/perttu/.agent-console`
+  (including the other worktrees), `/mnt/data1/backups`, `/tmp`, the 576
+  files of 64 MiB or more, and the members of any tar/zip/gz/bundle. The
+  sandbox rejected shell access outside the checkout ("outside the task's
+  checkout"), so these were not attempted by any other route. Symlinks were
+  not followed; `.git` was searched as above; `node_modules` was not searched.
+- Result: the capture path is still unverified as absent by this pass, no
+  file with the target hash was found, and no source (path or archive, plus
+  date) can be recorded. Criterion 1 is **unmet**; the parent's capture
+  criteria are **not** claimed to pass, and this refusal is not proof of
+  absence.
+- Per the supervisor's default on `d26-unrecoverable-disposition` (keep
+  refusal and close the recovery follow-up; the owner has not answered), the
+  refusal stays and the focused gate stays red until a genuine capture
+  reappears. Nothing was created, copied or synthesized, and
+  `scripts/provision-d26-capture.sh` was not run.
+
+### Correction and retry (second pass of this follow-up, 2026-12-06)
+
+- The earlier inference above that the archives "cannot hold the capture" came
+  from member names, not member hashes. It is withdrawn: observed is the name
+  inventory; unknown is the contents.
+- Retry through the console's `run_command` (`sha256sum` of the capture path;
+  `find -size +64M` hashing of the wide roots) was refused again as outside
+  this task's authority (the capture path and `-exec` are both rejected), and
+  `run_declared_check` offers only compat-test, go-test, go-vet, lint, test and
+  verify-workspace-search, none of which can hash host paths. No new search
+  could be run, so the counts above are unchanged and the remaining areas
+  stay **unsearched**.
+- Not exhaustive: the extended search the contract asked for (large files,
+  archive members, other worktrees, run-request storage, `/tmp`) is **not
+  done**. Criterion 1 stays unmet; no pass is claimed for the parent's
+  capture criteria. A later pass with host read authority should hash those
+  areas and archive members (excluding credential members) in scratch space
+  outside the repo.
+
+### Third pass (2026-12-06, renewed approach): durable-runner sweep refused
+
+- The renewal asked for the bounded sweep (files of 64 MiB or more, archive
+  members, run-request storage) to be run through the durable job runner. The
+  pass wrote a scratch hashing script outside the repository (credential
+  members not opened, symlinks not followed) and tried to start it with
+  `job_runner.py start` through `run_command`. The console refused it: the
+  runner script "is not a script of the task's checkout". The scratch script
+  was deleted; nothing was hashed and nothing was copied.
+- Counts from this pass: files hashed 0, archive members hashed 0, errors 0
+  (nothing ran). Earlier counts are unchanged. Every area listed as
+  unsearched above is still unsearched, so absence there is **unknown**.
+- Criterion 1 stays **unmet**. No pass is claimed for the parent's capture
+  criteria, and this refusal is not proof of absence. The sweep needs a run
+  with authority to start the runner, or an owner-started job.
