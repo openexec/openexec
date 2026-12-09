@@ -268,3 +268,58 @@ streamed into the hash without writing them out, one nesting level only;
   owner-started job through the durable runner.
 - The parent's capture criteria are not claimed to pass, and
   `TestD26PrivateOccurrenceEvidence` is not claimed to pass.
+
+## Fifth pass (2026-12-09): measured search of remaining local roots
+
+This pass had working host execution through `run_command` and ran a content
+search. Scope was the owner default for `d26-search-reach`: local disks only;
+`/mnt/nas542` and `/mnt/predictions` were not touched.
+
+### Method (measured, applied to every root below)
+
+- **Match:** SHA-256 of file bytes against the target hash; filenames are never
+  used. Output was limited to counts, error classes and matching paths.
+- **Symlinks:** not followed (neither directory nor file links); each skipped
+  link was counted.
+- **Archives:** files ending `.zip .tar .tgz .gz .bz2 .xz .tbz2 .txz .jar .whl`
+  were opened with Python `zipfile`/`tarfile` and each regular member was
+  streamed into the hash without writing it to disk. Archive members that are
+  themselves such archives were opened in memory up to three levels (only if
+  under 256 MiB). Single-file `.gz/.bz2/.xz` (not tar) were decompressed as a
+  stream and hashed. Archives not matching those extensions, `.7z`, `.rar` and
+  encrypted members were not opened.
+- **`.git`:** walked as ordinary directories, so loose and pack files were
+  hashed as raw bytes; Git objects were **not decoded** (a capture stored as a
+  Git blob would not be found by this method).
+- **`node_modules`:** walked like any directory, not skipped.
+- **File size:** no cap in this pass (files of 64 MiB or more were hashed).
+- **Excluded by design:** `/home/perttu/.agent-console`, `/mnt/data1/projects`
+  and `/mnt/data1/backups` (covered by earlier passes; not re-measured here).
+- Script: a scratch Python script run with `python3 -I`; not committed.
+
+### Results
+
+| Root | Files hashed | Archive members hashed | Nested archives opened | Single-file compressed hashed | Symlinks skipped | Errors | Matches | Complete |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| `/tmp` | 172,230 | 228 | 0 | 45 | 340 | 3 PermissionError (files), 14 PermissionError (directories) | 0 | yes, except unreadable paths |
+| `/var/tmp` | 100,350 | 268 | 0 | 40 | 353 | 12 PermissionError (directories) | 0 | yes, except unreadable paths |
+| `/mnt/data2` | 2,963,165 | 452,245 | 121 | 434 | 223 | 4 PermissionError (directories) | 0 | yes, except unreadable paths |
+| `/mnt/data1` (minus `projects`, `backups`) | 5,848,617 | 112,182 | 62 | 808 | 29,245 | 5 decompress OSError, 5 BadZipFile (members), 10 tar ReadError (members), 10 tar ReadError (iteration), 3 FileNotFoundError (directories) | 0 | **no**: the 1,650 s per-root time limit was hit, so part of the tree was not reached |
+| `/home/perttu` (minus `.agent-console`) | not run | not run | not run | not run | not run | the console connection dropped (ECONNRESET, then ECONNREFUSED, then "MCP server console is not connected") on three attempts | not run | **no** |
+
+Errors were counted, not discarded; unreadable directories and corrupt
+archive members were skipped and are unsearched.
+
+### Outcome
+
+- No file with the target hash was found in any root searched. No source
+  (path or archive, plus date) can be recorded. Criterion 1 is **unmet**.
+- This is not proof of absence. Not searched or not completed: the tail of
+  `/mnt/data1` beyond the time limit, all of `/home/perttu` outside
+  `.agent-console`, unreadable directories and members listed above, archive
+  formats other than those named, Git objects (undecoded), encrypted archives,
+  and anything on `/mnt/nas542`, `/mnt/predictions` or off this host.
+- The 1,584,117 files / 30,949 members cited in the task description remain
+  unverified here and are not added to or compared with these counts.
+- The parent's capture criteria are not claimed to pass, and
+  `TestD26PrivateOccurrenceEvidence` is not claimed to pass.
