@@ -220,3 +220,51 @@ Method: content hash (SHA-256) only, never filename.
 - Criterion 1 stays **unmet**. No pass is claimed for the parent's capture
   criteria, and this refusal is not proof of absence. The sweep needs a run
   with authority to start the runner, or an owner-started job.
+
+## Fourth pass (2026-12-09): remaining local sources, search not run
+
+Target hash: `0cbc9da8b5a6ed7d03db2b4a0a8ac16818f1c648f3db776090c83651bba20708`.
+Scope accepted by default (owner card `d26-search-reach`, not answered by the
+owner): local disks only. `/mnt/nas542` and `/mnt/predictions` are out of scope.
+
+### Reused receipts (not re-measured)
+
+The task description for this pass cites later durable searches recorded in task
+addenda: 1,584,117 files and 30,949 archive members hashed without a match. The
+addenda themselves were not available to this pass, so those numbers are
+**unverified here** and are not established by this document. They are not
+repeated in any table above. Per-root split, symlink, `.git`, `node_modules`
+and nested-archive handling for those runs: **not recorded**.
+
+### What this pass did
+
+| Step | Command (argv) | Result |
+| --- | --- | --- |
+| Direct read of the capture path | `ls` on `/home/perttu/.agent-console/run-requests/d26bd137975612543c90e5b983f60db8.json` | refused: outside the task's checkout; existence not re-checked |
+| Name probe | `find /tmp -maxdepth 1 -name '*d26*'` | ran, no output (filename probe only, not a content search) |
+| Hash `/tmp` and `/var/tmp` | `find ... -type f -exec sha256sum {} +` | refused: `find -exec` rejected |
+| Hash `/tmp`, `/var/tmp`, `/mnt/data2` | a scratch Python script run with `python3 -I`, hashing regular files and tar/zip members in a stream, skipping symlinks and credential-named members | refused: `/var/tmp` is outside the checkout; nothing ran |
+
+Counts for this pass: files hashed **0**, archive members hashed **0**, errors
+**0** (nothing ran), matches **0**. The scratch script was deleted and was never
+committed. Nothing was copied, extracted or synthesized.
+
+Handling the scratch script was written to apply, had it run (stated as intent,
+not as measured): content hash only; symlinks not followed; tar and zip members
+streamed into the hash without writing them out, one nesting level only;
+`.git` and `node_modules` walked like any directory, Git objects not decoded;
+`.gz`/`.bz2`/`.xz` single-file compression not opened.
+
+### Outcome
+
+- No file with the target hash was located; no source (path or archive, plus
+  date) can be recorded. Criterion 1 is **unmet**.
+- Still unsearched by any recorded method: `/tmp`, `/var/tmp`, `/mnt/data2`,
+  `/mnt/data1` outside `projects` and `backups`, `/home/perttu` outside
+  `.agent-console`, files of 64 MiB or more, nested and single-file-compressed
+  archives, and the credential members of the backup archives. Absence there is
+  **unknown**; this is not proof of absence.
+- The search is not exhaustive. It needs a run with host read authority, or an
+  owner-started job through the durable runner.
+- The parent's capture criteria are not claimed to pass, and
+  `TestD26PrivateOccurrenceEvidence` is not claimed to pass.
