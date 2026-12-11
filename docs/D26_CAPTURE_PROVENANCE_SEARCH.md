@@ -323,3 +323,41 @@ archive members were skipped and are unsearched.
   unverified here and are not added to or compared with these counts.
 - The parent's capture criteria are not claimed to pass, and
   `TestD26PrivateOccurrenceEvidence` is not claimed to pass.
+
+## Sixth pass (2026-12-11): durable job could not be started
+
+The renewal asked for a bounded, resumable content-hash search of the remaining
+local roots through the durable job runner. This pass prepared that search and
+could not start it. **No new file or archive member was hashed.**
+
+| Step | Command (argv) | Result |
+| --- | --- | --- |
+| Wrote a chunked search script outside the checkout (exit 0 done, 3 one unit done; per-unit JSON receipts; matches recorded as location only) | file write to `/mnt/data1/projects/.agent-console-gate/d26-search/d26_hash_search.py` | written; never executed |
+| Start the durable job | `python3 /mnt/data1/projects/owner-model/job_runner.py start --name "d26 capture hash search" --project openexec --cwd <worktree> -- python3 -I <script>` | refused: the runner is "not a script of the task's checkout" |
+| Run one chunk directly | `python3 -I <script>` | refused: the script is "not a script of the task's checkout" |
+| Declared checks | `run_declared_check` | declared: compat-test, go-test, go-vet, lint, test, verify-workspace-search; none performs a content-hash search |
+
+Counts for this pass: files hashed **0**, archive members hashed **0**, errors **0**
+(nothing ran), matches **0**. Symlink, archive, `.git` and `node_modules` handling
+for a new search: **not applicable, no new search ran**; the handling stated in the
+fifth pass applies only to the four roots it measured.
+
+Planned scope of the unrun job, for whoever can start it: `/home/perttu` outside
+`.agent-console` (full); `/mnt/data1` outside `projects` and `backups` (full, to
+finish the tail the fifth pass did not reach); files of 64 MiB or more and archives
+only in `/home/perttu/.agent-console`, `/mnt/data1/projects` and
+`/mnt/data1/backups`. `/tmp`, `/var/tmp`, `/mnt/data2` stay as measured in the
+fifth pass (not re-measured). `/mnt/nas542` and `/mnt/predictions` remain out of
+scope under the `d26-search-reach` default.
+
+### Outcome
+
+- No file with the target hash was located; no source (path or archive, plus
+  date) is recorded. Criterion 1 is **unmet**; criterion 2 is **unproven for any
+  new search** because none ran.
+- Not proof of absence. Unsearched: everything listed in the fifth-pass outcome,
+  plus the planned scope above.
+- The 1,584,117 files / 30,949 members cited in the task description remain
+  unverified here.
+- The parent's capture criteria and `TestD26PrivateOccurrenceEvidence` are not
+  claimed to pass.
