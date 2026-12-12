@@ -83,10 +83,10 @@ func TestHumanBoundaryRefinementDropRequestedByReviewImports(t *testing.T) {
 		generated++
 		if generated == 1 {
 			return plan(prepare, decision,
-				planner.Task{ID: "apply", Title: "Record premise", Mode: planner.TaskModeAFK, DependsOn: []string{"decision"}},
+				planner.Task{ID: "apply", Title: "Record premise", Mode: planner.TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"decision"}},
 				planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"apply"}}), nil
 		}
-		return plan(prepare, decision, planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"prepare", "decision"}}), nil
+		return plan(prepare, decision, planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"prepare", "decision"}}), nil
 	})
 	e.mgr.cfg.PlanReviewer = fixedPlanCompletion(`{"approved":false,"assessment":"Remove task apply: the terminus does not need that premise"}`)
 	if err := os.WriteFile(filepath.Join(e.dir, "INTENT.md"), []byte("Deliver"), 0600); err != nil {

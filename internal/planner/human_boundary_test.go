@@ -452,7 +452,7 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 		return &ProjectPlan{Stories: []Story{{ID: "US-058", Title: "Terminus", Tasks: []Task{
 			{ID: "T-US-058-001", Mode: TaskModeAFK},
 			{ID: "T-US-058-002", Mode: TaskModeHITL, DecisionReason: "Owner grants access", Description: "Grant access", DependsOn: []string{"T-US-058-001"}},
-			{ID: "T-US-058-003", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+			{ID: "T-US-058-003", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-002"}},
 			{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-003"}},
 		}}}}
 	}
@@ -467,7 +467,7 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 	next := plan()
 	tasks := next.Stories[0].Tasks
 	// The refinement itself makes 004 take over 003's place behind the answer.
-	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], {ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001", "T-US-058-002"}}}
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], {ID: "T-US-058-004", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-001", "T-US-058-002"}}}
 	got, err := refine(next)
 	if err != nil {
 		t.Fatalf("legitimate removal refused: %v", err)
@@ -523,7 +523,7 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 	// waited on 003 keeps waiting for the answer and nothing dangles.
 	next = plan()
 	next.Stories[0].Tasks = []Task{tasks[0], tasks[1],
-		{ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+		{ID: "T-US-058-005", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-002"}},
 		{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-005"}}}
 	got, err = reviewing(&PlanReview{Assessment: "silent about ids"}, next)
 	if err != nil {
@@ -535,17 +535,37 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 	if gt := got.Stories[0].Tasks; len(gt) != 4 || !slices.Contains(gt[3].DependsOn, "T-US-058-002") || !slices.Contains(gt[3].DependsOn, "T-US-058-005") {
 		t.Fatalf("survivor lost the answer gate: %+v", gt)
 	}
+	// Same graph, unrelated work: 005 waits on the answer exactly as 003 did and
+	// 004 waits on 005, but 005 carries other work. Matching edges prove nothing,
+	// so the drop stays refused, whatever the review says about the ID.
+	for name, review := range map[string]*PlanReview{
+		"silent":  {Assessment: "silent about ids"},
+		"mention": {Assessment: "T-US-058-003 is too broad", KeyIssues: json.RawMessage(`["remove T-US-058-003"]`)},
+	} {
+		for label, other := range map[string]Task{
+			"other script": {ID: "T-US-058-005", Mode: TaskModeAFK, VerificationScript: "go test ./unrelated", DependsOn: []string{"T-US-058-002"}},
+			"no content":   {ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+		} {
+			next = plan()
+			next.Stories[0].Tasks = []Task{tasks[0], tasks[1], other,
+				{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-005"}}}
+			_, err := reviewing(review, next)
+			if err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-058-003 around a retained human boundary") {
+				t.Fatalf("%s/%s: unrelated same-graph work accepted as replacement: %v", name, label, err)
+			}
+		}
+	}
 	// Missing predecessor: 003 waits on the answer and on 005. The refinement
 	// removes both and adds 006 that waits only on the answer, so 006 does not
 	// cover 003's predecessors and the drop stays refused.
 	wide := plan()
 	wide.Stories[0].Tasks = []Task{tasks[0], tasks[1],
 		{ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}},
-		{ID: "T-US-058-003", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002", "T-US-058-005"}},
+		{ID: "T-US-058-003", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-002", "T-US-058-005"}},
 		tasks[3]}
 	next = plan()
 	next.Stories[0].Tasks = []Task{tasks[0], tasks[1],
-		{ID: "T-US-058-006", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+		{ID: "T-US-058-006", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-002"}},
 		{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-006"}}}
 	rawWide, _ := json.Marshal(next)
 	if got, err := New(&mockProvider{response: string(rawWide)}).RefinePlan(context.Background(), "intent", wide, &PlanReview{Assessment: "merge"}); err == nil {

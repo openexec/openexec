@@ -188,10 +188,21 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 				covers := func(deps []string) bool {
 					return !slices.ContainsFunc(preds, func(p string) bool { return !slices.Contains(deps, p) })
 				}
+				// Waiting on the same predecessors says nothing about the work:
+				// unrelated work shares a graph. The replacement must also carry
+				// the dropped task's own content, its verification script or
+				// every path it was allowed to touch. A task with neither has
+				// nothing to compare, so its drop stays refused.
+				carries := func(rt Task) bool {
+					if s := strings.TrimSpace(t.VerificationScript); s != "" {
+						return strings.TrimSpace(rt.VerificationScript) == s
+					}
+					return len(t.AllowedPaths) > 0 && !slices.ContainsFunc(t.AllowedPaths, func(p string) bool { return !slices.Contains(rt.AllowedPaths, p) })
+				}
 				replaced := false
 				for _, rs := range refined.Stories {
 					for _, rt := range rs.Tasks {
-						if rt.ID == t.ID || !covers(proposed[rt.ID]) {
+						if rt.ID == t.ID || !covers(proposed[rt.ID]) || !carries(rt) {
 							continue
 						}
 						// Already waiting for the same work before the

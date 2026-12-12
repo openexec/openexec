@@ -53,6 +53,55 @@ func TestReviewedPlanRefinementDroppingBoundaryDependentByAccidentIsRefused(t *t
 	}
 }
 
+// The Siivous shape with the dropped dependent's work moved: the refinement
+// removes "apply" and a surviving task waits on the answer exactly as it did.
+// Only the one that carries apply's own work (its verification script) is a
+// replacement; unrelated work in the same graph is refused. A fixture replay,
+// not a real continuation.
+func TestReviewedPlanRefinementReplacingBoundaryDependentNeedsTheSameWork(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		accepted     bool
+	}{
+		{"same work", "go test ./premise", true},
+		{"unrelated work, same graph", "go test ./other", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSchedulerTestEnv(t)
+			plan := func(tasks ...planner.Task) string {
+				raw, _ := json.Marshal(&planner.ProjectPlan{Goals: []planner.Goal{{ID: "G", Title: "Deliver"}}, Stories: []planner.Story{{ID: "S", GoalID: "G", Title: "Deliver", VerificationScript: "go test ./...", Tasks: tasks}}})
+				return string(raw)
+			}
+			prepare := planner.Task{ID: "prepare", Title: "Prepare", Mode: planner.TaskModeAFK}
+			decision := planner.Task{ID: "decision", Title: "Grant access", Mode: planner.TaskModeHITL, DecisionReason: "Owner must grant access", DependsOn: []string{"prepare"}}
+			generated := 0
+			e.mgr.cfg.PlanGenerator = planCompletionFunc(func(context.Context, string) (string, error) {
+				generated++
+				if generated == 1 {
+					return plan(prepare, decision,
+						planner.Task{ID: "apply", Title: "Record premise", Mode: planner.TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"decision"}},
+						planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"apply"}}), nil
+				}
+				return plan(prepare, decision,
+					planner.Task{ID: "record", Title: "Record", Mode: planner.TaskModeAFK, VerificationScript: tc.script, DependsOn: []string{"decision"}},
+					planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"record"}}), nil
+			})
+			e.mgr.cfg.PlanReviewer = fixedPlanCompletion(`{"approved":false,"assessment":"Task apply touches files out of order"}`)
+			if err := os.WriteFile(filepath.Join(e.dir, "INTENT.md"), []byte("Deliver"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := e.mgr.Plan(context.Background(), PlanRequest{IntentFile: "INTENT.md", NoValidate: true, AutoImport: true, Review: true, RequestID: "replace-" + tc.name})
+			refused := err != nil && strings.Contains(err.Error(), "refinement removed task apply around a retained human boundary")
+			if tc.accepted && refused {
+				t.Fatalf("replacement carrying the same work refused: %v", err)
+			}
+			if !tc.accepted && !refused {
+				t.Fatalf("unrelated same-graph work accepted: %v", err)
+			}
+		})
+	}
+}
+
 const rejectedReplayReview = `{"approved":false,"assessment":"Missing reload evidence","key_issues":["Verify persistence after reload"]}`
 
 func TestReviewedPlanRefinesRejectedReviewAndImportsOnce(t *testing.T) {
