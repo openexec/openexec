@@ -2,10 +2,56 @@ package manager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/openexec/openexec/internal/planner"
 )
+
+// The failing Siivous shape with the work lost by accident: the refinement
+// drops the dependent of the human boundary and the terminus is merely detached
+// from it, so nothing replaces the work. The plan structure decides: refused,
+// nothing imported.
+func TestReviewedPlanRefinementDroppingBoundaryDependentByAccidentIsRefused(t *testing.T) {
+	e := newSchedulerTestEnv(t)
+	plan := func(tasks ...planner.Task) string {
+		raw, _ := json.Marshal(&planner.ProjectPlan{Goals: []planner.Goal{{ID: "G", Title: "Deliver"}}, Stories: []planner.Story{{ID: "S", GoalID: "G", Title: "Deliver", VerificationScript: "go test ./...", Tasks: tasks}}})
+		return string(raw)
+	}
+	prepare := planner.Task{ID: "prepare", Title: "Prepare", Mode: planner.TaskModeAFK}
+	decision := planner.Task{ID: "decision", Title: "Grant access", Mode: planner.TaskModeHITL, DecisionReason: "Owner must grant access", DependsOn: []string{"prepare"}}
+	generated := 0
+	e.mgr.cfg.PlanGenerator = planCompletionFunc(func(context.Context, string) (string, error) {
+		generated++
+		if generated == 1 {
+			return plan(prepare, decision,
+				planner.Task{ID: "apply", Title: "Record premise", Mode: planner.TaskModeAFK, DependsOn: []string{"decision"}},
+				planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"apply"}}), nil
+		}
+		return plan(prepare, decision, planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"prepare"}}), nil
+	})
+	e.mgr.cfg.PlanReviewer = fixedPlanCompletion(`{"approved":false,"assessment":"Task apply touches files out of order"}`)
+	if err := os.WriteFile(filepath.Join(e.dir, "INTENT.md"), []byte("Deliver"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	result, err := e.mgr.Plan(ctx, PlanRequest{IntentFile: "INTENT.md", NoValidate: true, AutoImport: true, Review: true, RequestID: "accidental-drop"})
+	if err == nil && result.Valid {
+		t.Fatalf("accidental drop accepted: %+v", result)
+	}
+	if err != nil && !strings.Contains(err.Error(), "refinement removed task apply around a retained human boundary") {
+		t.Fatalf("refused for another reason: %v", err)
+	}
+	if backlog, berr := e.mgr.GetInternalReleaseManager(); berr == nil {
+		if _, serr := backlog.TaskSnapshot(ctx, "decision"); serr == nil {
+			t.Fatal("refused refinement was imported")
+		}
+	}
+}
 
 const rejectedReplayReview = `{"approved":false,"assessment":"Missing reload evidence","key_issues":["Verify persistence after reload"]}`
 

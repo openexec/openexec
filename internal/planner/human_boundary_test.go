@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -442,6 +443,120 @@ func TestHumanBoundaryRefinementRahoitettava53fff42cShapes(t *testing.T) {
 			t.Fatalf("want removal refusal, got %v", err)
 		}
 	})
+}
+
+func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *testing.T) {
+	// Siivous 37a752ba: HITL T-US-058-002, dependent T-US-058-003 carrying a
+	// premise the review asked to remove from the terminus.
+	plan := func() *ProjectPlan {
+		return &ProjectPlan{Stories: []Story{{ID: "US-058", Title: "Terminus", Tasks: []Task{
+			{ID: "T-US-058-001", Mode: TaskModeAFK},
+			{ID: "T-US-058-002", Mode: TaskModeHITL, DecisionReason: "Owner grants access", Description: "Grant access", DependsOn: []string{"T-US-058-001"}},
+			{ID: "T-US-058-003", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+			{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-003"}},
+		}}}}
+	}
+	reviewing := func(review *PlanReview, next *ProjectPlan) (*ProjectPlan, error) {
+		raw, _ := json.Marshal(next)
+		return New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", plan(), review)
+	}
+	refine := func(next *ProjectPlan) (*ProjectPlan, error) {
+		return reviewing(&PlanReview{Assessment: "drop the Console-record premise", KeyIssues: json.RawMessage(`["remove T-US-058-003 from the terminus"]`)}, next)
+	}
+
+	next := plan()
+	tasks := next.Stories[0].Tasks
+	// The refinement itself makes 004 take over 003's place behind the answer.
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], {ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001", "T-US-058-002"}}}
+	got, err := refine(next)
+	if err != nil {
+		t.Fatalf("legitimate removal refused: %v", err)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatalf("refined plan invalid: %v", err)
+	}
+	gt := got.Stories[0].Tasks
+	if len(gt) != 3 || gt[1].Mode != TaskModeHITL || gt[1].DecisionReason != "Owner grants access" {
+		t.Fatalf("HITL task not intact: %+v", gt)
+	}
+	if want := []string{"T-US-058-001", "T-US-058-002"}; !reflect.DeepEqual(gt[2].DependsOn, want) {
+		t.Fatalf("terminus must keep waiting for the answer: %v", gt[2].DependsOn)
+	}
+
+	// Accident: the dependent vanishes and nothing waited on it.
+	next = plan()
+	next.Stories[0].Tasks = next.Stories[0].Tasks[:2]
+	if got, err := refine(next); err == nil {
+		t.Fatalf("leaf dependent dropped without trace: %+v", got)
+	}
+	// Dangling edge to the removed task is not a rewire.
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], tasks[3]}
+	if got, err := refine(next); err == nil {
+		t.Fatalf("edge to removed task accepted: %+v", got)
+	}
+	// A new task still pointing at the removed ID is a dangling edge too.
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1],
+		{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}},
+		{ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-003"}}}
+	if got, err := refine(next); err == nil {
+		t.Fatalf("new task kept an edge to the removed task: %+v", got)
+	}
+	// Accidental drop: 003 vanishes, 004 is merely detached from it and nothing
+	// takes 003's place behind the answer. The outcome is the same whatever the
+	// review says, naming the ID or not: the plan structure decides.
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], {ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}}}
+	for name, review := range map[string]*PlanReview{
+		"silent":    {Assessment: "tighten the acceptance criteria"},
+		"near-miss": {Assessment: "T-US-058-0031 is too broad", KeyIssues: json.RawMessage(`["T-US-058-0030"]`)},
+		"mention":   {Assessment: "T-US-058-003 touches files out of order", KeyIssues: json.RawMessage(`["preserve T-US-058-003"]`)},
+		"request":   {Assessment: "drop it", KeyIssues: json.RawMessage(`["remove T-US-058-003 from the terminus"]`)},
+	} {
+		_, err := reviewing(review, next)
+		if err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-058-003 around a retained human boundary") {
+			t.Fatalf("%s review: accidental drop not refused as removal: %v", name, err)
+		}
+	}
+	// Replacement by a new task that waits on the answer; the survivor that
+	// waited on 003 keeps waiting for the answer and nothing dangles.
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1],
+		{ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+		{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-005"}}}
+	got, err = reviewing(&PlanReview{Assessment: "silent about ids"}, next)
+	if err != nil {
+		t.Fatalf("replaced dependent refused: %v", err)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatalf("refined plan invalid: %v", err)
+	}
+	if gt := got.Stories[0].Tasks; len(gt) != 4 || !slices.Contains(gt[3].DependsOn, "T-US-058-002") || !slices.Contains(gt[3].DependsOn, "T-US-058-005") {
+		t.Fatalf("survivor lost the answer gate: %+v", gt)
+	}
+	// Missing predecessor: 003 waits on the answer and on 005. The refinement
+	// removes both and adds 006 that waits only on the answer, so 006 does not
+	// cover 003's predecessors and the drop stays refused.
+	wide := plan()
+	wide.Stories[0].Tasks = []Task{tasks[0], tasks[1],
+		{ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}},
+		{ID: "T-US-058-003", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002", "T-US-058-005"}},
+		tasks[3]}
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1],
+		{ID: "T-US-058-006", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+		{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-006"}}}
+	rawWide, _ := json.Marshal(next)
+	if got, err := New(&mockProvider{response: string(rawWide)}).RefinePlan(context.Background(), "intent", wide, &PlanReview{Assessment: "merge"}); err == nil {
+		t.Fatalf("replacement missing a predecessor accepted: %+v", got)
+	}
+	// The HITL task itself is never removable.
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], {ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}}}
+	if got, err := refine(next); err == nil {
+		t.Fatalf("HITL task removed: %+v", got)
+	}
 }
 
 func TestRequirementIdentityRuleSharedAcrossPlannerPrompts(t *testing.T) {
