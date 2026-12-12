@@ -3,6 +3,7 @@ package planner
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -59,6 +60,7 @@ func LintHumanBoundaries(plan *ProjectPlan) []string {
 // retained work is refused, since restoring it would mean guessing where it
 // now belongs.
 func preserveHumanBoundaries(original, refined *ProjectPlan) error {
+	original = settleReusedBoundaries(original, refined)
 	retained := map[string]bool{}
 	for _, story := range original.Stories {
 		for _, task := range story.Tasks {
@@ -224,4 +226,135 @@ func renumbering(original, refined *ProjectPlan, present map[string]bool) (stori
 		}
 	}
 	return stories, tasks
+}
+
+// settleReusedBoundaries handles a boundary whose id the refinement gave to
+// different agent work. Writing the boundary back onto that id made the work an
+// owner step: lennot T-US-083-001 on 12-12 ("Rewrite D1.sh …") came back with
+// the draft's deploy question as its description and mode hitl, and kuvalinkki
+// T-US-016-001 and T-US-023-001 were answered by assumption and closed with
+// their code never written. The work keeps its id. If the refinement asks the
+// owner something new, the boundary moved there and is not restored; otherwise
+// it is kept under a fresh id beside the work, so the owner is still asked.
+// The caller's plan is not changed; a copy is returned when anything moves.
+func settleReusedBoundaries(original, refined *ProjectPlan) *ProjectPlan {
+	reasons := map[string]bool{}
+	ids := map[string]bool{}
+	for _, s := range original.Stories {
+		for _, t := range s.Tasks {
+			ids[t.ID] = true
+			if t.Mode == TaskModeHITL {
+				reasons[strings.TrimSpace(t.DecisionReason)] = true
+			}
+		}
+	}
+	present := map[string]bool{}
+	asksSomethingNew := false
+	for _, s := range refined.Stories {
+		for _, t := range s.Tasks {
+			present[t.ID] = true
+			if t.Mode == TaskModeHITL && !ids[t.ID] && !reasons[strings.TrimSpace(t.DecisionReason)] {
+				asksSomethingNew = true
+			}
+		}
+	}
+	renamed := map[string]string{}
+	for _, s := range original.Stories {
+		for _, t := range s.Tasks {
+			if t.Mode != TaskModeHITL || !present[t.ID] {
+				continue
+			}
+			next, home := refinedTask(refined, t.ID)
+			if next == nil || !reusedForOtherWork(t, *next) {
+				continue
+			}
+			if asksSomethingNew {
+				renamed[t.ID] = ""
+				continue
+			}
+			fresh := freshTaskID(t.ID, present, ids)
+			present[fresh] = true
+			renamed[t.ID] = fresh
+			target := home
+			for i := range refined.Stories {
+				if refined.Stories[i].ID == s.ID {
+					target = &refined.Stories[i]
+				}
+			}
+			kept := t
+			kept.ID, kept.DependsOn = fresh, nil
+			target.Tasks = append(target.Tasks, kept)
+		}
+	}
+	if len(renamed) == 0 {
+		return original
+	}
+	copied := *original
+	copied.Stories = make([]Story, len(original.Stories))
+	for i, s := range original.Stories {
+		s.Tasks = nil
+		for _, t := range original.Stories[i].Tasks {
+			if fresh, ok := renamed[t.ID]; ok {
+				if fresh == "" {
+					continue
+				}
+				t.ID = fresh
+			}
+			var deps []string
+			for _, dep := range t.DependsOn {
+				if fresh, ok := renamed[dep]; ok {
+					if fresh == "" {
+						continue
+					}
+					dep = fresh
+				}
+				deps = append(deps, dep)
+			}
+			t.DependsOn = deps
+			s.Tasks = append(s.Tasks, t)
+		}
+		copied.Stories[i] = s
+	}
+	return &copied
+}
+
+// reusedForOtherWork reports whether the refinement put different agent work
+// under a boundary's id: it is no longer HITL and its title changed. A boundary
+// the refinement only switched to afk keeps its title and is restored as before.
+func reusedForOtherWork(boundary, next Task) bool {
+	return next.Mode != TaskModeHITL && strings.TrimSpace(next.Title) != strings.TrimSpace(boundary.Title)
+}
+
+func refinedTask(plan *ProjectPlan, id string) (*Task, *Story) {
+	for i := range plan.Stories {
+		for j := range plan.Stories[i].Tasks {
+			if plan.Stories[i].Tasks[j].ID == id {
+				return &plan.Stories[i].Tasks[j], &plan.Stories[i]
+			}
+		}
+	}
+	return nil, nil
+}
+
+// freshTaskID numbers a kept boundary after its id's family: the first
+// T-US-083-NNN after T-US-083-001 that neither plan uses.
+func freshTaskID(id string, taken ...map[string]bool) string {
+	used := func(candidate string) bool {
+		return slices.ContainsFunc(taken, func(m map[string]bool) bool { return m[candidate] })
+	}
+	if cut := strings.LastIndex(id, "-"); cut > 0 {
+		prefix, digits := id[:cut+1], id[cut+1:]
+		if n, err := strconv.Atoi(digits); err == nil {
+			for n++; ; n++ {
+				if candidate := fmt.Sprintf("%s%0*d", prefix, len(digits), n); !used(candidate) {
+					return candidate
+				}
+			}
+		}
+	}
+	for n := 2; ; n++ {
+		if candidate := fmt.Sprintf("%s-%d", id, n); !used(candidate) {
+			return candidate
+		}
+	}
 }
