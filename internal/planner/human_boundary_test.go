@@ -483,3 +483,69 @@ func TestDeliveryEvidenceRuleSharedAcrossPlannerPrompts(t *testing.T) {
 		}
 	}
 }
+
+func TestHumanBoundaryRefinementDoesNotWriteTheBoundaryOntoReusedWork(t *testing.T) {
+	// Lennot cf886109 on 12-12: the draft's T-US-083-001 was an owner step
+	// ("Document the version route deployment and the owner's deploy"). Review
+	// said it was mis-modeled; refinement split it into T-US-084-001 (agent
+	// docs) and T-US-084-002 (owner deploys) and gave T-US-083-001 to the
+	// D1.sh rewrite. The rewrite must stay agent work.
+	draft := func() *ProjectPlan {
+		return &ProjectPlan{Stories: []Story{
+			{ID: "US-082", Title: "Route", Tasks: []Task{{ID: "T-US-082-001", Title: "Return the revision", Mode: TaskModeAFK}}},
+			{ID: "US-083", Title: "Deploy", DependsOn: []string{"US-082"}, Tasks: []Task{
+				{ID: "T-US-083-001", Title: "Document the deployment and the owner's deploy", Description: "Write docs/DEPLOY.md; the owner deploys.", Mode: TaskModeHITL, DecisionReason: "Deploying is an external effect only the owner can take."},
+			}},
+		}}
+	}
+	rewrite := Task{ID: "T-US-083-001", Title: "Rewrite D1.sh to read the served revision", Description: "Replace the text-token checks in D1.sh.", Mode: TaskModeAFK}
+	refine := func(next *ProjectPlan) *ProjectPlan {
+		t.Helper()
+		raw, _ := json.Marshal(next)
+		got, err := New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", draft(), &PlanReview{Assessment: "T-US-083-001 is mis-modeled"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := got.Validate(); err != nil {
+			t.Fatalf("refined plan invalid: %v", err)
+		}
+		return got
+	}
+	find := func(p *ProjectPlan, id string) *Task {
+		task, _ := refinedTask(p, id)
+		return task
+	}
+
+	moved := draft()
+	moved.Stories[1].Tasks = []Task{rewrite}
+	moved.Stories = append(moved.Stories, Story{ID: "US-084", Title: "Hand over", DependsOn: []string{"US-083"}, Tasks: []Task{
+		{ID: "T-US-084-001", Title: "Document the deployment", Mode: TaskModeAFK},
+		{ID: "T-US-084-002", Title: "Owner deploys", Mode: TaskModeHITL, DecisionReason: "Deploying is an external effect that only the owner can take.", DependsOn: []string{"T-US-084-001"}},
+	}})
+	got := refine(moved)
+	if task := find(got, "T-US-083-001"); !reflect.DeepEqual(*task, rewrite) {
+		t.Fatalf("reused id became the draft's owner step: %+v", *task)
+	}
+	if n := len(got.Stories[1].Tasks); n != 1 {
+		t.Fatalf("boundary kept although the refinement asks the owner anew: %+v", got.Stories[1].Tasks)
+	}
+
+	// Kuvalinkki T-US-016-001 and T-US-023-001: the id went to agent work and
+	// nothing new asks the owner. The work keeps the id and the owner is still
+	// asked what was planned, under a fresh id.
+	kept := draft()
+	kept.Stories[1].Tasks = []Task{rewrite}
+	got = refine(kept)
+	if task := find(got, "T-US-083-001"); !reflect.DeepEqual(*task, rewrite) {
+		t.Fatalf("reused id became the draft's owner step: %+v", *task)
+	}
+	boundary := find(got, "T-US-083-002")
+	if boundary == nil {
+		t.Fatalf("owner step dropped: %+v", got.Stories[1].Tasks)
+	}
+	want := draft().Stories[1].Tasks[0]
+	want.ID = "T-US-083-002"
+	if !reflect.DeepEqual(*boundary, want) {
+		t.Fatalf("owner step not kept as planned: %+v", *boundary)
+	}
+}
