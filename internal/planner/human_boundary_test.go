@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -465,7 +466,8 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 
 	next := plan()
 	tasks := next.Stories[0].Tasks
-	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], {ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}}}
+	// The refinement itself makes 004 take over 003's place behind the answer.
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], {ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001", "T-US-058-002"}}}
 	got, err := refine(next)
 	if err != nil {
 		t.Fatalf("legitimate removal refused: %v", err)
@@ -501,16 +503,37 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 	if got, err := refine(next); err == nil {
 		t.Fatalf("new task kept an edge to the removed task: %+v", got)
 	}
-	// Same surviving graph, but the review never asked for the removal: loss.
+	// Accidental drop: 003 vanishes, 004 is merely detached from it and nothing
+	// takes 003's place behind the answer. The outcome is the same whatever the
+	// review says, naming the ID or not: the plan structure decides.
 	next = plan()
 	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], {ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}}}
 	for name, review := range map[string]*PlanReview{
 		"silent":    {Assessment: "tighten the acceptance criteria"},
 		"near-miss": {Assessment: "T-US-058-0031 is too broad", KeyIssues: json.RawMessage(`["T-US-058-0030"]`)},
+		"mention":   {Assessment: "T-US-058-003 touches files out of order", KeyIssues: json.RawMessage(`["preserve T-US-058-003"]`)},
+		"request":   {Assessment: "drop it", KeyIssues: json.RawMessage(`["remove T-US-058-003 from the terminus"]`)},
 	} {
-		if got, err := reviewing(review, next); err == nil {
-			t.Fatalf("%s review: unrequested drop accepted: %+v", name, got)
+		_, err := reviewing(review, next)
+		if err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-058-003 around a retained human boundary") {
+			t.Fatalf("%s review: accidental drop not refused as removal: %v", name, err)
 		}
+	}
+	// Replacement by a new task that waits on the answer; the survivor that
+	// waited on 003 keeps waiting for the answer and nothing dangles.
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1],
+		{ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+		{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-005"}}}
+	got, err = reviewing(&PlanReview{Assessment: "silent about ids"}, next)
+	if err != nil {
+		t.Fatalf("replaced dependent refused: %v", err)
+	}
+	if err := got.Validate(); err != nil {
+		t.Fatalf("refined plan invalid: %v", err)
+	}
+	if gt := got.Stories[0].Tasks; len(gt) != 4 || !slices.Contains(gt[3].DependsOn, "T-US-058-002") || !slices.Contains(gt[3].DependsOn, "T-US-058-005") {
+		t.Fatalf("survivor lost the answer gate: %+v", gt)
 	}
 	// The HITL task itself is never removable.
 	next = plan()

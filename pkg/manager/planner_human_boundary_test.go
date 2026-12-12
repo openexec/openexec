@@ -68,8 +68,8 @@ func TestHumanBoundaryImportPathsPreserveSchedulingAndMetadata(t *testing.T) {
 }
 
 // A reviewed refinement may drop work that only waited on a human boundary when
-// the review named it; the imported ledger keeps the boundary and the work
-// downstream of the dropped task still waits for the owner's answer.
+// it replaces that work structurally (the terminus now waits behind the answer
+// itself); the imported ledger keeps the boundary and the downstream work waits.
 func TestHumanBoundaryRefinementDropRequestedByReviewImports(t *testing.T) {
 	e := newSchedulerTestEnv(t)
 	plan := func(tasks ...planner.Task) string {
@@ -86,7 +86,7 @@ func TestHumanBoundaryRefinementDropRequestedByReviewImports(t *testing.T) {
 				planner.Task{ID: "apply", Title: "Record premise", Mode: planner.TaskModeAFK, DependsOn: []string{"decision"}},
 				planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"apply"}}), nil
 		}
-		return plan(prepare, decision, planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"prepare"}}), nil
+		return plan(prepare, decision, planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"prepare", "decision"}}), nil
 	})
 	e.mgr.cfg.PlanReviewer = fixedPlanCompletion(`{"approved":false,"assessment":"Remove task apply: the terminus does not need that premise"}`)
 	if err := os.WriteFile(filepath.Join(e.dir, "INTENT.md"), []byte("Deliver"), 0600); err != nil {

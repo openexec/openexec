@@ -156,13 +156,12 @@ func preserveHumanBoundaries(original, refined *ProjectPlan, review *PlanReview)
 				return fmt.Errorf("refinement left task %s ambiguous across the plan", t.ID)
 			}
 			if next == nil && waiting[t.ID] && !needed[t.ID] && t.Mode != TaskModeHITL {
-				// A review may ask for work that merely waits on the owner's
-				// answer to go (a premise the terminus no longer needs). That is
-				// removal only if the review itself names the task, nothing in
-				// the refined plan still points at it, and something that waited
-				// on it survives and now waits on the boundary instead. A drop
-				// the review never asked for is loss and stays refused.
-				if reviewNamesTask(review, t.ID) && rewireRemovedDependent(original, refined, t, taskID) {
+				// Work that only waits on the owner's answer may go when the
+				// refinement replaced it. The plan structure decides, never the
+				// review's prose: a review citing the ID to describe a problem
+				// is not asking for its removal. A drop nothing replaces is
+				// loss and stays refused.
+				if rewireRemovedDependent(original, refined, t, taskID, proposed) {
 					continue
 				}
 			}
@@ -205,15 +204,22 @@ func preserveHumanBoundaries(original, refined *ProjectPlan, review *PlanReview)
 	return nil
 }
 
-// rewireRemovedDependent reports whether removed's work was legitimately given
-// up: at least one task that depended on it survives without that edge, and
-// those survivors then wait for the HITL tasks removed waited on.
-func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID func(string) string) bool {
-	var gates []string
+// rewireRemovedDependent reports whether removed's work was replaced: another
+// refined task, made so by the refinement, now waits for everything removed
+// waited on, and no refined task keeps an edge to the removed ID. Survivors
+// that waited on removed then wait for the HITL tasks removed waited on.
+func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID func(string) string, proposed map[string][]string) bool {
+	var gates, preds []string
 	for _, dep := range removed.DependsOn {
 		if taskByID(original, dep).Mode == TaskModeHITL {
 			gates = append(gates, taskID(dep))
 		}
+		if _, _, n := findTaskAnywhere(refined, taskID(dep)); n == 1 {
+			preds = append(preds, taskID(dep))
+		}
+	}
+	if len(preds) == 0 {
+		return false
 	}
 	// No refined task, new or old, may keep an edge to the removed ID.
 	for _, s := range refined.Stories {
@@ -223,51 +229,43 @@ func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID
 			}
 		}
 	}
-	var survivors []*Task
+	covers := func(deps []string) bool {
+		return !slices.ContainsFunc(preds, func(p string) bool { return !slices.Contains(deps, p) })
+	}
+	replaced := false
+	for _, s := range refined.Stories {
+		for _, rt := range s.Tasks {
+			if rt.ID == removed.ID || !covers(proposed[rt.ID]) {
+				continue
+			}
+			// Already waiting for the same work before the refinement: not a
+			// replacement the refinement made.
+			if ot := taskByID(original, rt.ID); ot.ID != "" && covers(ot.DependsOn) {
+				continue
+			}
+			replaced = true
+		}
+	}
+	if !replaced {
+		return false
+	}
 	for _, s := range original.Stories {
 		for _, ot := range s.Tasks {
 			if !slices.Contains(ot.DependsOn, removed.ID) {
 				continue
 			}
-			if rt, _, n := findTaskAnywhere(refined, taskID(ot.ID)); n == 1 {
-				survivors = append(survivors, rt)
+			rt, _, n := findTaskAnywhere(refined, taskID(ot.ID))
+			if n != 1 {
+				continue
 			}
-		}
-	}
-	if len(survivors) == 0 {
-		return false
-	}
-	for _, rt := range survivors {
-		for _, g := range gates {
-			if _, _, n := findTaskAnywhere(refined, g); n == 1 && !slices.Contains(rt.DependsOn, g) {
-				rt.DependsOn = append(rt.DependsOn, g)
+			for _, g := range gates {
+				if _, _, n := findTaskAnywhere(refined, g); n == 1 && !slices.Contains(rt.DependsOn, g) {
+					rt.DependsOn = append(rt.DependsOn, g)
+				}
 			}
 		}
 	}
 	return true
-}
-
-// reviewNamesTask is the evidence that a removal was requested: the reviewer's
-// own findings cite the task id. A refinement's silence is not a request.
-func reviewNamesTask(review *PlanReview, id string) bool {
-	if review == nil {
-		return false
-	}
-	for _, text := range []string{review.Assessment, string(review.KeyIssues), string(review.RefactoringPlan)} {
-		for i := 0; ; {
-			j := strings.Index(text[i:], id)
-			if j < 0 {
-				break
-			}
-			end := i + j + len(id)
-			// "T-US-058-003" must not match inside "T-US-058-0031".
-			if end >= len(text) || !(text[end] >= '0' && text[end] <= '9') {
-				return true
-			}
-			i = end
-		}
-	}
-	return false
 }
 
 func taskByID(p *ProjectPlan, id string) Task {
