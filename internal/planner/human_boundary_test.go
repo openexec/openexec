@@ -535,6 +535,22 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 	if gt := got.Stories[0].Tasks; len(gt) != 4 || !slices.Contains(gt[3].DependsOn, "T-US-058-002") || !slices.Contains(gt[3].DependsOn, "T-US-058-005") {
 		t.Fatalf("survivor lost the answer gate: %+v", gt)
 	}
+	// Missing predecessor: 003 waits on the answer and on 005. The refinement
+	// removes both and adds 006 that waits only on the answer, so 006 does not
+	// cover 003's predecessors and the drop stays refused.
+	wide := plan()
+	wide.Stories[0].Tasks = []Task{tasks[0], tasks[1],
+		{ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}},
+		{ID: "T-US-058-003", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002", "T-US-058-005"}},
+		tasks[3]}
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1],
+		{ID: "T-US-058-006", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+		{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-006"}}}
+	rawWide, _ := json.Marshal(next)
+	if got, err := New(&mockProvider{response: string(rawWide)}).RefinePlan(context.Background(), "intent", wide, &PlanReview{Assessment: "merge"}); err == nil {
+		t.Fatalf("replacement missing a predecessor accepted: %+v", got)
+	}
 	// The HITL task itself is never removable.
 	next = plan()
 	next.Stories[0].Tasks = []Task{tasks[0], {ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}}}

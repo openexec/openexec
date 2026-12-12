@@ -211,12 +211,15 @@ func preserveHumanBoundaries(original, refined *ProjectPlan, review *PlanReview)
 func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID func(string) string, proposed map[string][]string) bool {
 	var gates, preds []string
 	for _, dep := range removed.DependsOn {
-		if taskByID(original, dep).Mode == TaskModeHITL {
+		if od, _, _ := findTaskAnywhere(original, dep); od != nil && od.Mode == TaskModeHITL {
 			gates = append(gates, taskID(dep))
 		}
-		if _, _, n := findTaskAnywhere(refined, taskID(dep)); n == 1 {
-			preds = append(preds, taskID(dep))
+		// Every predecessor must survive: a replacement cannot be shown to
+		// cover work whose predecessors were also removed, so refuse.
+		if _, _, n := findTaskAnywhere(refined, taskID(dep)); n != 1 {
+			return false
 		}
+		preds = append(preds, taskID(dep))
 	}
 	if len(preds) == 0 {
 		return false
@@ -240,7 +243,7 @@ func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID
 			}
 			// Already waiting for the same work before the refinement: not a
 			// replacement the refinement made.
-			if ot := taskByID(original, rt.ID); ot.ID != "" && covers(ot.DependsOn) {
+			if ot, _, _ := findTaskAnywhere(original, rt.ID); ot != nil && covers(ot.DependsOn) {
 				continue
 			}
 			replaced = true
@@ -266,17 +269,6 @@ func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID
 		}
 	}
 	return true
-}
-
-func taskByID(p *ProjectPlan, id string) Task {
-	for _, s := range p.Stories {
-		for _, t := range s.Tasks {
-			if t.ID == id {
-				return t
-			}
-		}
-	}
-	return Task{}
 }
 
 // splitFrom reports whether story home is tied to the original story: it
