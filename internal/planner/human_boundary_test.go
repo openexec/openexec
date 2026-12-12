@@ -524,6 +524,9 @@ func TestHumanBoundaryRefinementMayFoldAutomaticNeighbour(t *testing.T) {
 					if !ids[d] {
 						t.Fatalf("%s depends on missing %s", tk.ID, d)
 					}
+					if d == tk.ID {
+						t.Fatalf("%s depends on itself", tk.ID)
+					}
 				}
 			}
 		}
