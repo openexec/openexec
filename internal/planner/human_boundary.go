@@ -58,7 +58,7 @@ func LintHumanBoundaries(plan *ProjectPlan) []string {
 // ("refinement changed retained human boundary T-US-025-002"). Only removing
 // retained work is refused, since restoring it would mean guessing where it
 // now belongs.
-func preserveHumanBoundaries(original, refined *ProjectPlan) error {
+func preserveHumanBoundaries(original, refined *ProjectPlan, review *PlanReview) error {
 	retained := map[string]bool{}
 	for _, story := range original.Stories {
 		for _, task := range story.Tasks {
@@ -158,10 +158,11 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 			if next == nil && waiting[t.ID] && !needed[t.ID] && t.Mode != TaskModeHITL {
 				// A review may ask for work that merely waits on the owner's
 				// answer to go (a premise the terminus no longer needs). That is
-				// removal only if something that waited on it survives and now
-				// waits on the boundary instead; work dropped with nothing
-				// downstream is indistinguishable from loss and stays refused.
-				if rewireRemovedDependent(original, refined, t, taskID) {
+				// removal only if the review itself names the task, nothing in
+				// the refined plan still points at it, and something that waited
+				// on it survives and now waits on the boundary instead. A drop
+				// the review never asked for is loss and stays refused.
+				if reviewNamesTask(review, t.ID) && rewireRemovedDependent(original, refined, t, taskID) {
 					continue
 				}
 			}
@@ -214,6 +215,14 @@ func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID
 			gates = append(gates, taskID(dep))
 		}
 	}
+	// No refined task, new or old, may keep an edge to the removed ID.
+	for _, s := range refined.Stories {
+		for _, rt := range s.Tasks {
+			if slices.Contains(rt.DependsOn, removed.ID) {
+				return false
+			}
+		}
+	}
 	var survivors []*Task
 	for _, s := range original.Stories {
 		for _, ot := range s.Tasks {
@@ -221,9 +230,6 @@ func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID
 				continue
 			}
 			if rt, _, n := findTaskAnywhere(refined, taskID(ot.ID)); n == 1 {
-				if slices.Contains(rt.DependsOn, removed.ID) {
-					return false
-				}
 				survivors = append(survivors, rt)
 			}
 		}
@@ -239,6 +245,29 @@ func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID
 		}
 	}
 	return true
+}
+
+// reviewNamesTask is the evidence that a removal was requested: the reviewer's
+// own findings cite the task id. A refinement's silence is not a request.
+func reviewNamesTask(review *PlanReview, id string) bool {
+	if review == nil {
+		return false
+	}
+	for _, text := range []string{review.Assessment, string(review.KeyIssues), string(review.RefactoringPlan)} {
+		for i := 0; ; {
+			j := strings.Index(text[i:], id)
+			if j < 0 {
+				break
+			}
+			end := i + j + len(id)
+			// "T-US-058-003" must not match inside "T-US-058-0031".
+			if end >= len(text) || !(text[end] >= '0' && text[end] <= '9') {
+				return true
+			}
+			i = end
+		}
+	}
+	return false
 }
 
 func taskByID(p *ProjectPlan, id string) Task {

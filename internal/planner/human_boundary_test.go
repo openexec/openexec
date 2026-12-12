@@ -455,9 +455,12 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 			{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-003"}},
 		}}}}
 	}
-	refine := func(next *ProjectPlan) (*ProjectPlan, error) {
+	reviewing := func(review *PlanReview, next *ProjectPlan) (*ProjectPlan, error) {
 		raw, _ := json.Marshal(next)
-		return New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", plan(), &PlanReview{Assessment: "drop the Console-record premise"})
+		return New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", plan(), review)
+	}
+	refine := func(next *ProjectPlan) (*ProjectPlan, error) {
+		return reviewing(&PlanReview{Assessment: "drop the Console-record premise", KeyIssues: json.RawMessage(`["remove T-US-058-003 from the terminus"]`)}, next)
 	}
 
 	next := plan()
@@ -489,6 +492,25 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], tasks[3]}
 	if got, err := refine(next); err == nil {
 		t.Fatalf("edge to removed task accepted: %+v", got)
+	}
+	// A new task still pointing at the removed ID is a dangling edge too.
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1],
+		{ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}},
+		{ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-003"}}}
+	if got, err := refine(next); err == nil {
+		t.Fatalf("new task kept an edge to the removed task: %+v", got)
+	}
+	// Same surviving graph, but the review never asked for the removal: loss.
+	next = plan()
+	next.Stories[0].Tasks = []Task{tasks[0], tasks[1], {ID: "T-US-058-004", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}}}
+	for name, review := range map[string]*PlanReview{
+		"silent":    {Assessment: "tighten the acceptance criteria"},
+		"near-miss": {Assessment: "T-US-058-0031 is too broad", KeyIssues: json.RawMessage(`["T-US-058-0030"]`)},
+	} {
+		if got, err := reviewing(review, next); err == nil {
+			t.Fatalf("%s review: unrequested drop accepted: %+v", name, got)
+		}
 	}
 	// The HITL task itself is never removable.
 	next = plan()
