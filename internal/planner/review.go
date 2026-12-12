@@ -174,7 +174,7 @@ func (p *Planner) RefinePlanWithSchemaCorrection(ctx context.Context, intent str
 	if err != nil {
 		return nil, err
 	}
-	if err := preserveHumanBoundaries(plan, refined, review); err != nil {
+	if err := preserveHumanBoundaries(plan, refined); err != nil {
 		return nil, err
 	}
 	carryGoals(plan, refined)
