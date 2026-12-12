@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -163,8 +164,14 @@ func TestHumanBoundaryRefinementMayMergeWorkBeyondTheBoundary(t *testing.T) {
 	next = chain()
 	next.Stories[0].Tasks = []Task{next.Stories[0].Tasks[0], next.Stories[0].Tasks[1], {ID: "accept", Mode: TaskModeHITL, DecisionReason: "Owner accepts the delivered settings", DependsOn: []string{"verify"}}}
 	raw, _ = json.Marshal(next)
-	if got, err := New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", chain(), &PlanReview{Assessment: "drop integration"}); err == nil {
-		t.Fatalf("refinement removed the boundary's direct dependency: %+v", got)
+	// Dropping the boundary's automatic direct dependency is accepted; the
+	// boundary itself is unchanged.
+	got, err = New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", chain(), &PlanReview{Assessment: "drop integration"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := got.Stories[0].Tasks[2]; b.Mode != TaskModeHITL || b.DecisionReason != "Owner accepts the delivered settings" {
+		t.Fatalf("boundary changed: %+v", b)
 	}
 }
 
@@ -482,4 +489,258 @@ func TestDeliveryEvidenceRuleSharedAcrossPlannerPrompts(t *testing.T) {
 			t.Fatalf("delivery evidence rule lost %q", want)
 		}
 	}
+}
+
+// An automatic neighbour of a retained boundary that refinement folded into
+// another task (sig-dcc1cf6ed35e, "refinement removed task T-US-058-003 around
+// a retained human boundary"). The recorded plans were not retrievable, so this
+// fixture is synthetic.
+func TestHumanBoundaryRefinementMayFoldAutomaticNeighbour(t *testing.T) {
+	const reason = "Owner accepts the cleaning schedule"
+	original := func() *ProjectPlan {
+		return &ProjectPlan{Stories: []Story{{ID: "US-058", Title: "S", Tasks: []Task{
+			{ID: "T-US-058-001", Mode: TaskModeAFK},
+			{ID: "T-US-058-002", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}},
+			{ID: "T-US-058-003", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+			{ID: "T-US-058-004", Mode: TaskModeHITL, DecisionReason: reason, DependsOn: []string{"T-US-058-003"}},
+			{ID: "T-US-058-005", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-004"}},
+		}}}}
+	}
+	refine := func(next *ProjectPlan) (*ProjectPlan, error) {
+		raw, _ := json.Marshal(next)
+		return New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", original(), &PlanReview{Assessment: "merge 002 and 003"})
+	}
+	noDangling := func(t *testing.T, p *ProjectPlan) {
+		t.Helper()
+		ids := map[string]bool{}
+		for _, s := range p.Stories {
+			for _, tk := range s.Tasks {
+				ids[tk.ID] = true
+			}
+		}
+		for _, s := range p.Stories {
+			for _, tk := range s.Tasks {
+				for _, d := range tk.DependsOn {
+					if !ids[d] {
+						t.Fatalf("%s depends on missing %s", tk.ID, d)
+					}
+					if d == tk.ID {
+						t.Fatalf("%s depends on itself", tk.ID)
+					}
+				}
+			}
+		}
+	}
+	dropThird := func(p *ProjectPlan) {
+		p.Stories[0].Tasks = append(p.Stories[0].Tasks[:2], p.Stories[0].Tasks[3:]...)
+	}
+
+	t.Run("folded into its dependency, named", func(t *testing.T) {
+		p := original()
+		p.Stories[0].Tasks[1].Description = "Also does what T-US-058-003 did"
+		dropThird(p)
+		p.Stories[0].Tasks[2].DependsOn = []string{"T-US-058-002"}
+		got, err := refine(p)
+		if err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		if err := got.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		noDangling(t, got)
+		if h := got.Stories[0].Tasks[2]; h.Mode != TaskModeHITL || h.DecisionReason != reason || !reflect.DeepEqual(h.DependsOn, []string{"T-US-058-002"}) {
+			t.Fatalf("boundary not kept pointing at the absorber: %+v", h)
+		}
+	})
+
+	t.Run("dangling edge to the folded task is re-pointed", func(t *testing.T) {
+		p := original()
+		o := p.Stories[0].Tasks
+		p.Stories[0].Tasks = []Task{
+			o[0],
+			{ID: "T-US-058-002", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}, Description: "includes T-US-058-003"},
+			{ID: "T-US-058-006", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-003"}},
+			{ID: "T-US-058-004", Mode: TaskModeHITL, DecisionReason: reason, DependsOn: []string{"T-US-058-002"}},
+			o[4],
+		}
+		got, err := refine(p)
+		if err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		noDangling(t, got)
+		if d := got.Stories[0].Tasks[2].DependsOn; !reflect.DeepEqual(d, []string{"T-US-058-002"}) {
+			t.Fatalf("edge not re-pointed: %v", d)
+		}
+	})
+
+	t.Run("folded into its dependent by edges", func(t *testing.T) {
+		// 003 merged into the task that waited on it, which inherits its edge.
+		o := original().Stories[0].Tasks
+		orig := &ProjectPlan{Stories: []Story{{ID: "US-058", Title: "S", Tasks: []Task{
+			o[0], o[1], o[2],
+			{ID: "T-US-058-006", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-003"}},
+			{ID: "T-US-058-004", Mode: TaskModeHITL, DecisionReason: reason, DependsOn: []string{"T-US-058-003", "T-US-058-006"}},
+		}}}}
+		next := &ProjectPlan{Stories: []Story{{ID: "US-058", Title: "S", Tasks: []Task{
+			o[0], o[1],
+			{ID: "T-US-058-006", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+			{ID: "T-US-058-004", Mode: TaskModeHITL, DecisionReason: reason, DependsOn: []string{"T-US-058-006"}},
+		}}}}
+		raw, _ := json.Marshal(next)
+		got, err := New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", orig, &PlanReview{Assessment: "merge"})
+		if err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		noDangling(t, got)
+		if d := got.Stories[0].Tasks[3].DependsOn; !reflect.DeepEqual(d, []string{"T-US-058-006"}) {
+			t.Fatalf("boundary edges: %v", d)
+		}
+	})
+
+	// Near misses: still refused.
+	t.Run("plain drop of the neighbour is accepted and its edges removed", func(t *testing.T) {
+		p := original()
+		dropThird(p)
+		got, err := refine(p)
+		if err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		if err := got.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		noDangling(t, got)
+		if h := got.Stories[0].Tasks[2]; h.Mode != TaskModeHITL || h.DecisionReason != reason || len(h.DependsOn) != 0 {
+			t.Fatalf("boundary after drop: %+v", h)
+		}
+	})
+	t.Run("a fold never leaves a task depending on itself", func(t *testing.T) {
+		p := original()
+		p.Stories[0].Tasks[1].Description = "Also does what T-US-058-003 did"
+		dropThird(p)
+		got, err := refine(p)
+		if err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		noDangling(t, got)
+		for _, tk := range got.Stories[0].Tasks {
+			if slices.Contains(tk.DependsOn, tk.ID) {
+				t.Fatalf("%s depends on itself: %v", tk.ID, tk.DependsOn)
+			}
+		}
+	})
+	t.Run("dropping the neighbour while keeping an unrelated task is accepted only for automatic work", func(t *testing.T) {
+		p := original()
+		p.Stories[0].Tasks[3].Mode = TaskModeAFK // human task weakened is restored, not a drop
+		dropThird(p)
+		got, err := refine(p)
+		if err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		if got.Stories[0].Tasks[2].Mode != TaskModeHITL {
+			t.Fatalf("human boundary lost: %+v", got.Stories[0].Tasks[2])
+		}
+	})
+	t.Run("folding the human task is refused", func(t *testing.T) {
+		p := original()
+		p.Stories[0].Tasks[2].Description = "absorbs T-US-058-004"
+		p.Stories[0].Tasks = append(p.Stories[0].Tasks[:3], p.Stories[0].Tasks[4:]...)
+		if _, err := refine(p); err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-058-004") {
+			t.Fatalf("want removal refusal, got %v", err)
+		}
+	})
+	t.Run("dropping the neighbour while the boundary moves stories is refused", func(t *testing.T) {
+		p := original()
+		h := p.Stories[0].Tasks[3]
+		h.DependsOn = nil
+		dropThird(p)
+		p.Stories[0].Tasks = p.Stories[0].Tasks[:2]
+		p.Stories = append(p.Stories, Story{ID: "US-059", Title: "Human", DependsOn: []string{"US-058"}, Tasks: []Task{h}})
+		if _, err := refine(p); err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-058-003") {
+			t.Fatalf("want removal refusal, got %v", err)
+		}
+	})
+}
+
+// The human boundary sits in another story than the dropped neighbour.
+func TestHumanBoundaryRefinementMayDropNeighbourAcrossStories(t *testing.T) {
+	const reason = "Owner accepts the schedule"
+	original := func() *ProjectPlan {
+		return &ProjectPlan{Stories: []Story{
+			{ID: "US-058", Title: "A", Tasks: []Task{
+				{ID: "T-US-058-001", Mode: TaskModeAFK},
+				{ID: "T-US-058-002", Mode: TaskModeAFK, DependsOn: []string{"T-US-058-001"}},
+			}},
+			{ID: "US-059", Title: "B", DependsOn: []string{"US-058"}, Tasks: []Task{
+				{ID: "T-US-059-001", Mode: TaskModeHITL, DecisionReason: reason, DependsOn: []string{"T-US-058-002"}},
+				{ID: "T-US-059-002", Mode: TaskModeAFK, DependsOn: []string{"T-US-059-001"}},
+			}},
+		}}
+	}
+	refine := func(next *ProjectPlan) (*ProjectPlan, error) {
+		raw, _ := json.Marshal(next)
+		return New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", original(), &PlanReview{Assessment: "drop"})
+	}
+	check := func(t *testing.T, p *ProjectPlan) {
+		t.Helper()
+		ids := map[string]bool{}
+		for _, s := range p.Stories {
+			for _, tk := range s.Tasks {
+				ids[tk.ID] = true
+			}
+		}
+		for _, s := range p.Stories {
+			for _, tk := range s.Tasks {
+				for _, d := range tk.DependsOn {
+					if !ids[d] || d == tk.ID {
+						t.Fatalf("%s has bad dependency %s", tk.ID, d)
+					}
+				}
+			}
+		}
+	}
+	t.Run("automatic task before the boundary is dropped", func(t *testing.T) {
+		p := original()
+		p.Stories[0].Tasks = p.Stories[0].Tasks[:1]
+		p.Stories[1].Tasks[0].DependsOn = nil
+		got, err := refine(p)
+		if err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		check(t, got)
+		if h := got.Stories[1].Tasks[0]; h.Mode != TaskModeHITL || h.DecisionReason != reason {
+			t.Fatalf("boundary lost: %+v", h)
+		}
+	})
+	t.Run("automatic task after the boundary is dropped from another story", func(t *testing.T) {
+		o := original()
+		o.Stories[0].Tasks = append(o.Stories[0].Tasks, Task{ID: "T-US-058-003", Mode: TaskModeAFK, DependsOn: []string{"T-US-059-001"}})
+		next := original()
+		next.Stories[0].Tasks = next.Stories[0].Tasks[:2]
+		b, _ := json.Marshal(next)
+		got, err := New(&mockProvider{response: string(b)}).RefinePlan(context.Background(), "intent", o, &PlanReview{Assessment: "drop"})
+		if err != nil {
+			t.Fatalf("refused: %v", err)
+		}
+		check(t, got)
+	})
+	t.Run("boundary moved to a third story is still refused", func(t *testing.T) {
+		p := original()
+		h := p.Stories[1].Tasks[0]
+		h.DependsOn = nil
+		p.Stories[0].Tasks = p.Stories[0].Tasks[:1]
+		p.Stories[1].Tasks = p.Stories[1].Tasks[1:]
+		p.Stories[1].Tasks[0].DependsOn = nil
+		p.Stories = append(p.Stories, Story{ID: "US-060", Title: "C", Tasks: []Task{h}})
+		if _, err := refine(p); err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-058-002") && !strings.Contains(err.Error(), "T-US-059-001") {
+			t.Fatalf("want refusal, got %v", err)
+		}
+	})
+	t.Run("boundary whose story is gone is still refused", func(t *testing.T) {
+		p := original()
+		p.Stories = p.Stories[:1]
+		p.Stories[0].Tasks = p.Stories[0].Tasks[:1]
+		if _, err := refine(p); err == nil {
+			t.Fatal("want refusal")
+		}
+	})
 }
