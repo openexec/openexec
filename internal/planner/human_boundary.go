@@ -268,8 +268,8 @@ func foldedNeighbours(original, refined *ProjectPlan, retained, present map[stri
 }
 
 // droppedInPlace reports whether a dropped automatic neighbour x of story s may
-// simply go: its story is still in the plan and every human task next to it is
-// still in that story under its own id. A boundary that moved, was renumbered
+// simply go: its story is still in the plan and every human task next to it, in
+// whichever story, is still in its own original story under its own id. A boundary that moved, was renumbered
 // or lost its story is a restructuring whose neighbours cannot be judged here.
 func droppedInPlace(original, refined *ProjectPlan, s Story, x Task) bool {
 	if !slices.ContainsFunc(refined.Stories, func(rs Story) bool { return rs.ID == s.ID }) {
@@ -284,7 +284,7 @@ func droppedInPlace(original, refined *ProjectPlan, s Story, x Task) bool {
 				continue
 			}
 			_, home, n := findTaskAnywhere(refined, h.ID)
-			if n != 1 || home != os.ID || os.ID != s.ID {
+			if n != 1 || home != os.ID {
 				return false
 			}
 		}
