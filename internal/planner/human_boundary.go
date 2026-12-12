@@ -150,6 +150,103 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 			if count > 1 {
 				return fmt.Errorf("refinement left task %s ambiguous across the plan", t.ID)
 			}
+			// Work that only waits on the owner's answer may go when the
+			// refinement replaced it. The plan structure decides, never the
+			// review's prose: a review citing the ID to describe a problem is
+			// not asking for its removal. A drop nothing replaces is loss and
+			// stays refused, as is any task the boundary itself needs.
+			// The same ID is not the same work: a dependent of the boundary
+			// whose ID now names a task with neither its title nor its
+			// description is unrelated work that took the ID, and the original
+			// work is lost.
+			if next != nil && t.Mode != TaskModeHITL && (strings.TrimSpace(t.Title) != "" || strings.TrimSpace(t.Description) != "") &&
+				slices.ContainsFunc(t.DependsOn, func(dep string) bool {
+					od, _, _ := findTaskAnywhere(original, dep)
+					return od != nil && od.Mode == TaskModeHITL
+				}) {
+				ti, d := strings.TrimSpace(t.Title), strings.TrimSpace(t.Description)
+				if !(ti != "" && strings.EqualFold(ti, strings.TrimSpace(next.Title))) && !(d != "" && strings.Contains(next.Description, d)) {
+					return fmt.Errorf("refinement removed task %s around a retained human boundary", t.ID)
+				}
+			}
+			if next == nil && t.Mode != TaskModeHITL {
+				var gates, preds []string
+				dependent, needed := false, false
+				for _, dep := range t.DependsOn {
+					if od, _, _ := findTaskAnywhere(original, dep); od != nil && od.Mode == TaskModeHITL {
+						dependent = true
+						gates = append(gates, taskID(dep))
+					}
+					preds = append(preds, taskID(dep))
+				}
+				for _, b := range boundaries {
+					if bt, _, _ := findTaskAnywhere(original, b); bt != nil && slices.Contains(bt.DependsOn, t.ID) {
+						needed = true
+					}
+				}
+				// Every predecessor must survive, and none may be left to
+				// point at the removed ID: a replacement cannot be shown to
+				// cover work whose predecessors were also removed.
+				for _, p := range preds {
+					if _, _, n := findTaskAnywhere(refined, p); n != 1 {
+						dependent = false
+					}
+				}
+				for _, rs := range refined.Stories {
+					for _, rt := range rs.Tasks {
+						if slices.Contains(rt.DependsOn, t.ID) {
+							dependent = false
+						}
+					}
+				}
+				covers := func(deps []string) bool {
+					return !slices.ContainsFunc(preds, func(p string) bool { return !slices.Contains(deps, p) })
+				}
+				// Waiting on the same predecessors, or sharing a script or a path,
+				// says nothing about the work: unrelated tasks share all three.
+				// The replacement must carry the dropped task's own description
+				// and its verification script and paths. A dropped task without
+				// a description has nothing to correspond by, so its drop stays
+				// refused.
+				carries := func(rt Task) bool {
+					d := strings.TrimSpace(t.Description)
+					if d == "" || !strings.Contains(rt.Description, d) {
+						return false
+					}
+					if s := strings.TrimSpace(t.VerificationScript); s != "" && strings.TrimSpace(rt.VerificationScript) != s {
+						return false
+					}
+					return !slices.ContainsFunc(t.AllowedPaths, func(p string) bool { return !slices.Contains(rt.AllowedPaths, p) })
+				}
+				replaced := false
+				for _, rs := range refined.Stories {
+					for _, rt := range rs.Tasks {
+						if rt.ID == t.ID || !covers(proposed[rt.ID]) || !carries(rt) {
+							continue
+						}
+						// Already waiting for the same work before the
+						// refinement: not a replacement it made.
+						if ot, _, _ := findTaskAnywhere(original, rt.ID); ot != nil && covers(ot.DependsOn) {
+							continue
+						}
+						replaced = true
+					}
+				}
+				if dependent && !needed && replaced {
+					for _, os := range original.Stories {
+						for _, ot := range os.Tasks {
+							if rt, _, n := findTaskAnywhere(refined, taskID(ot.ID)); n == 1 && slices.Contains(ot.DependsOn, t.ID) {
+								for _, g := range gates {
+									if _, _, n := findTaskAnywhere(refined, g); n == 1 && !slices.Contains(rt.DependsOn, g) {
+										rt.DependsOn = append(rt.DependsOn, g)
+									}
+								}
+							}
+						}
+					}
+					continue
+				}
+			}
 			if next == nil {
 				return fmt.Errorf("refinement removed task %s around a retained human boundary", t.ID)
 			}
