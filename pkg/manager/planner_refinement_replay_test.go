@@ -60,11 +60,12 @@ func TestReviewedPlanRefinementDroppingBoundaryDependentByAccidentIsRefused(t *t
 // not a real continuation.
 func TestReviewedPlanRefinementReplacingBoundaryDependentNeedsTheSameWork(t *testing.T) {
 	for _, tc := range []struct {
-		name, script string
-		accepted     bool
+		name, script, desc, id string
+		accepted               bool
 	}{
-		{"same work", "go test ./premise", true},
-		{"unrelated work, same graph", "go test ./other", false},
+		{"same work", "go test ./premise", "Record the premise in the Console", "record", true},
+		{"unrelated work, same graph", "go test ./premise", "Rotate the audit log", "record", false},
+		{"unrelated work under the reused ID", "go test ./premise", "Rotate the audit log", "apply", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSchedulerTestEnv(t)
@@ -79,12 +80,12 @@ func TestReviewedPlanRefinementReplacingBoundaryDependentNeedsTheSameWork(t *tes
 				generated++
 				if generated == 1 {
 					return plan(prepare, decision,
-						planner.Task{ID: "apply", Title: "Record premise", Mode: planner.TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"decision"}},
+						planner.Task{ID: "apply", Title: "Record premise", Description: "Record the premise in the Console", Mode: planner.TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"decision"}},
 						planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"apply"}}), nil
 				}
 				return plan(prepare, decision,
-					planner.Task{ID: "record", Title: "Record", Mode: planner.TaskModeAFK, VerificationScript: tc.script, DependsOn: []string{"decision"}},
-					planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"record"}}), nil
+					planner.Task{ID: tc.id, Title: "Record", Description: tc.desc, Mode: planner.TaskModeAFK, VerificationScript: tc.script, DependsOn: []string{"decision"}},
+					planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{tc.id}}), nil
 			})
 			e.mgr.cfg.PlanReviewer = fixedPlanCompletion(`{"approved":false,"assessment":"Task apply touches files out of order"}`)
 			if err := os.WriteFile(filepath.Join(e.dir, "INTENT.md"), []byte("Deliver"), 0600); err != nil {
