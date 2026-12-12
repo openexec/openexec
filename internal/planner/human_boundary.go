@@ -80,14 +80,19 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 	for id := range retained {
 		boundaries = append(boundaries, id)
 	}
+	// Work that only waits for the answer may be removed by a review (see
+	// below); work the boundary itself needs may not.
+	waiting, needed := map[string]bool{}, map[string]bool{}
 	for _, story := range original.Stories {
 		for _, task := range story.Tasks {
 			if slices.ContainsFunc(task.DependsOn, func(dep string) bool { return slices.Contains(boundaries, dep) }) {
 				retained[task.ID] = true
+				waiting[task.ID] = true
 			}
 			if slices.Contains(boundaries, task.ID) {
 				for _, dep := range task.DependsOn {
 					retained[dep] = true
+					needed[dep] = true
 				}
 			}
 		}
@@ -150,6 +155,16 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 			if count > 1 {
 				return fmt.Errorf("refinement left task %s ambiguous across the plan", t.ID)
 			}
+			if next == nil && waiting[t.ID] && !needed[t.ID] && t.Mode != TaskModeHITL {
+				// A review may ask for work that merely waits on the owner's
+				// answer to go (a premise the terminus no longer needs). That is
+				// removal only if something that waited on it survives and now
+				// waits on the boundary instead; work dropped with nothing
+				// downstream is indistinguishable from loss and stays refused.
+				if rewireRemovedDependent(original, refined, t, taskID) {
+					continue
+				}
+			}
 			if next == nil {
 				return fmt.Errorf("refinement removed task %s around a retained human boundary", t.ID)
 			}
@@ -187,6 +202,54 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 		}
 	}
 	return nil
+}
+
+// rewireRemovedDependent reports whether removed's work was legitimately given
+// up: at least one task that depended on it survives without that edge, and
+// those survivors then wait for the HITL tasks removed waited on.
+func rewireRemovedDependent(original, refined *ProjectPlan, removed Task, taskID func(string) string) bool {
+	var gates []string
+	for _, dep := range removed.DependsOn {
+		if taskByID(original, dep).Mode == TaskModeHITL {
+			gates = append(gates, taskID(dep))
+		}
+	}
+	var survivors []*Task
+	for _, s := range original.Stories {
+		for _, ot := range s.Tasks {
+			if !slices.Contains(ot.DependsOn, removed.ID) {
+				continue
+			}
+			if rt, _, n := findTaskAnywhere(refined, taskID(ot.ID)); n == 1 {
+				if slices.Contains(rt.DependsOn, removed.ID) {
+					return false
+				}
+				survivors = append(survivors, rt)
+			}
+		}
+	}
+	if len(survivors) == 0 {
+		return false
+	}
+	for _, rt := range survivors {
+		for _, g := range gates {
+			if _, _, n := findTaskAnywhere(refined, g); n == 1 && !slices.Contains(rt.DependsOn, g) {
+				rt.DependsOn = append(rt.DependsOn, g)
+			}
+		}
+	}
+	return true
+}
+
+func taskByID(p *ProjectPlan, id string) Task {
+	for _, s := range p.Stories {
+		for _, t := range s.Tasks {
+			if t.ID == id {
+				return t
+			}
+		}
+	}
+	return Task{}
 }
 
 // splitFrom reports whether story home is tied to the original story: it
