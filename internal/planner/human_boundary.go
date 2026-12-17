@@ -60,7 +60,7 @@ func LintHumanBoundaries(plan *ProjectPlan) []string {
 // retained work is refused, since restoring it would mean guessing where it
 // now belongs.
 func preserveHumanBoundaries(original, refined *ProjectPlan) error {
-	original = settleReusedBoundaries(original, refined)
+	original, replaced := settleReusedBoundaries(original, refined)
 	retained := map[string]bool{}
 	for _, story := range original.Stories {
 		for _, task := range story.Tasks {
@@ -165,7 +165,7 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 				// A task that kept its id into a new story is a split only if
 				// that story is tied to the original one; a task renumbered by
 				// its exact decision_reason is its own evidence.
-				if _, renumbered := taskIDs[t.ID]; !renumbered && !splitFrom(refined, proposed, home, s) {
+				if _, renumbered := taskIDs[t.ID]; !renumbered && !replaced[t.ID] && !splitFrom(refined, proposed, home, s) {
 					return fmt.Errorf("refinement moved task %s into unrelated new story %s", t.ID, home)
 				}
 			}
@@ -240,9 +240,9 @@ func findTaskAnywhere(p *ProjectPlan, id string) (task *Task, storyID string, co
 // already committed on the branch for different work, and renaming the story
 // renames every task in it ("refinement removed story US-009" for a plan whose
 // owner acceptance came back unchanged as US-019). The boundary is the same
-// when exactly one new HITL task carries its decision_reason word for word; the
-// other tasks of its story are followed through the same id prefix. Anything
-// less certain stays a removal.
+// when replacementBoundary names a new task for it; the other tasks of its story
+// are followed through the same id prefix. Anything less certain stays a
+// removal.
 func renumbering(original, refined *ProjectPlan, present map[string]bool) (stories, tasks map[string]string) {
 	stories, tasks = map[string]string{}, map[string]string{}
 	keptStories := map[string]bool{}
@@ -257,8 +257,7 @@ func renumbering(original, refined *ProjectPlan, present map[string]bool) (stori
 	}
 	for _, s := range original.Stories {
 		for _, t := range s.Tasks {
-			reason := strings.TrimSpace(t.DecisionReason)
-			if t.Mode != TaskModeHITL || reason == "" {
+			if t.Mode != TaskModeHITL || strings.TrimSpace(t.DecisionReason) == "" {
 				continue
 			}
 			// The boundary kept its id but its story was renumbered around it
@@ -276,20 +275,13 @@ func renumbering(original, refined *ProjectPlan, present map[string]bool) (stori
 				}
 				continue
 			}
-			var matches [][2]string
-			for _, ns := range refined.Stories {
-				for _, nt := range ns.Tasks {
-					if nt.Mode == TaskModeHITL && !known[nt.ID] && strings.TrimSpace(nt.DecisionReason) == reason {
-						matches = append(matches, [2]string{ns.ID, nt.ID})
-					}
-				}
-			}
-			if len(matches) != 1 {
+			next, home := replacementBoundary(original, refined, t)
+			if next == nil {
 				continue
 			}
-			tasks[t.ID] = matches[0][1]
-			if matches[0][0] != s.ID && !keptStories[s.ID] {
-				stories[s.ID] = matches[0][0]
+			tasks[t.ID] = next.ID
+			if home.ID != s.ID && !keptStories[s.ID] {
+				stories[s.ID] = home.ID
 			}
 		}
 	}
@@ -316,32 +308,26 @@ func renumbering(original, refined *ProjectPlan, present map[string]bool) (stori
 // owner step: lennot T-US-083-001 on 12-12 ("Rewrite D1.sh …") came back with
 // the draft's deploy question as its description and mode hitl, and kuvalinkki
 // T-US-016-001 and T-US-023-001 were answered by assumption and closed with
-// their code never written. The work keeps its id. If the refinement asks the
-// owner something new, the boundary moved there and is not restored; otherwise
-// it is kept under a fresh id beside the work, so the owner is still asked.
-// The caller's plan is not changed; a copy is returned when anything moves.
-func settleReusedBoundaries(original, refined *ProjectPlan) *ProjectPlan {
-	reasons := map[string]bool{}
+// their code never written. The work keeps its id. The boundary follows the new
+// task replacementBoundary names for it; any other new question leaves it
+// unanswered, so it is kept under a fresh id beside the work and the owner is
+// still asked. The caller's plan is not changed; a copy is returned when
+// anything moves, with the ids of the replacements boundaries moved onto.
+func settleReusedBoundaries(original, refined *ProjectPlan) (*ProjectPlan, map[string]bool) {
 	ids := map[string]bool{}
 	for _, s := range original.Stories {
 		for _, t := range s.Tasks {
 			ids[t.ID] = true
-			if t.Mode == TaskModeHITL {
-				reasons[strings.TrimSpace(t.DecisionReason)] = true
-			}
 		}
 	}
 	present := map[string]bool{}
-	asksSomethingNew := false
 	for _, s := range refined.Stories {
 		for _, t := range s.Tasks {
 			present[t.ID] = true
-			if t.Mode == TaskModeHITL && !ids[t.ID] && !reasons[strings.TrimSpace(t.DecisionReason)] {
-				asksSomethingNew = true
-			}
 		}
 	}
 	renamed := map[string]string{}
+	replaced := map[string]bool{}
 	for _, s := range original.Stories {
 		for _, t := range s.Tasks {
 			if t.Mode != TaskModeHITL || !present[t.ID] {
@@ -351,8 +337,8 @@ func settleReusedBoundaries(original, refined *ProjectPlan) *ProjectPlan {
 			if next == nil || !reusedForOtherWork(t, *next) {
 				continue
 			}
-			if asksSomethingNew {
-				renamed[t.ID] = ""
+			if same, _ := replacementBoundary(original, refined, t); same != nil {
+				renamed[t.ID], replaced[same.ID] = same.ID, true
 				continue
 			}
 			fresh := freshTaskID(t.ID, present, ids)
@@ -370,7 +356,7 @@ func settleReusedBoundaries(original, refined *ProjectPlan) *ProjectPlan {
 		}
 	}
 	if len(renamed) == 0 {
-		return original
+		return original, replaced
 	}
 	copied := *original
 	copied.Stories = make([]Story, len(original.Stories))
@@ -378,17 +364,11 @@ func settleReusedBoundaries(original, refined *ProjectPlan) *ProjectPlan {
 		s.Tasks = nil
 		for _, t := range original.Stories[i].Tasks {
 			if fresh, ok := renamed[t.ID]; ok {
-				if fresh == "" {
-					continue
-				}
 				t.ID = fresh
 			}
 			var deps []string
 			for _, dep := range t.DependsOn {
 				if fresh, ok := renamed[dep]; ok {
-					if fresh == "" {
-						continue
-					}
 					dep = fresh
 				}
 				deps = append(deps, dep)
@@ -398,7 +378,45 @@ func settleReusedBoundaries(original, refined *ProjectPlan) *ProjectPlan {
 		}
 		copied.Stories[i] = s
 	}
-	return &copied
+	return &copied, replaced
+}
+
+// replacementBoundary returns the new task, and its story, that is the same
+// decision as boundary: the only new HITL task carrying its decision_reason
+// word for word, naming no other decision_ref, when no second boundary shares
+// that reason. It returns nil when that is not established.
+func replacementBoundary(original, refined *ProjectPlan, boundary Task) (*Task, *Story) {
+	reason := strings.TrimSpace(boundary.DecisionReason)
+	if reason == "" {
+		return nil, nil
+	}
+	known := map[string]bool{}
+	sharing := 0
+	for _, s := range original.Stories {
+		for _, t := range s.Tasks {
+			known[t.ID] = true
+			if t.Mode == TaskModeHITL && strings.TrimSpace(t.DecisionReason) == reason {
+				sharing++
+			}
+		}
+	}
+	var match *Task
+	var home *Story
+	matches := 0
+	for i := range refined.Stories {
+		for j := range refined.Stories[i].Tasks {
+			t := &refined.Stories[i].Tasks[j]
+			if t.Mode == TaskModeHITL && !known[t.ID] && strings.TrimSpace(t.DecisionReason) == reason {
+				match, home = t, &refined.Stories[i]
+				matches++
+			}
+		}
+	}
+	if sharing != 1 || matches != 1 ||
+		(boundary.DecisionRef != "" && match.DecisionRef != "" && match.DecisionRef != boundary.DecisionRef) {
+		return nil, nil
+	}
+	return match, home
 }
 
 // reusedForOtherWork reports whether the refinement put different agent work

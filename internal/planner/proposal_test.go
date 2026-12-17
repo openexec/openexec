@@ -111,19 +111,23 @@ func TestLintPlanProposalsReportsEachDefect(t *testing.T) {
 		"unknown evidence":  {func(t *Task) { t.Evidence = []string{"run:abc#40"} }, `evidence reference "run:abc#40" was not supplied`},
 	}
 	for name, tc := range cases {
-		bad := proposalTask("T-US-001-002")
-		tc.damage(&bad)
-		plan := proposalPlan(proposalTask("T-US-001-001"), bad)
-		got := LintPlanProposals(plan, []string{"C-1"}, []string{"run:abc#4"})
-		want := map[string][]string{"T-US-001-002": {tc.want}}
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: got %v", name, got)
+		t.Run(name, func(t *testing.T) {
+			bad := proposalTask("T-US-001-002")
+			tc.damage(&bad)
+			plan := proposalPlan(proposalTask("T-US-001-001"), bad)
+			got := LintPlanProposals(plan, []string{"C-1"}, []string{"run:abc#4"})
+			want := map[string][]string{"T-US-001-002": {tc.want}}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("got %v", got)
+			}
+		})
+	}
+	t.Run("id", func(t *testing.T) {
+		got := LintPlanProposals(proposalPlan(proposalTask("")), []string{"C-1"}, []string{"run:abc#4"})
+		if want := (map[string][]string{"US-001 task 1": {"missing id"}}); !reflect.DeepEqual(got, want) {
+			t.Errorf("got %v", got)
 		}
-	}
-	got := LintPlanProposals(proposalPlan(proposalTask("")), []string{"C-1"}, []string{"run:abc#4"})
-	if want := (map[string][]string{"US-001 task 1": {"missing id"}}); !reflect.DeepEqual(got, want) {
-		t.Errorf("missing id: got %v", got)
-	}
+	})
 }
 
 func TestProposalFieldsSurviveRefinement(t *testing.T) {
