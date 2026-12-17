@@ -43,6 +43,9 @@ func ContinueRetainedWork(plan *ProjectPlan, ledger RetainedLedger) []string {
 	plan.Continues = nil
 	continued := map[string]Story{}
 	retainedTasks := map[string]string{}
+	// The ledger never persists proposal fields, so a continued task carries
+	// the ones this plan states for its ID, wherever the plan listed it.
+	proposals := proposalTasks(plan)
 	keep := func(storyID string) bool {
 		if _, ok := continued[storyID]; ok {
 			return true
@@ -51,10 +54,12 @@ func ContinueRetainedWork(plan *ProjectPlan, ledger RetainedLedger) []string {
 		if !ok {
 			return false
 		}
-		continued[storyID] = story
-		for _, t := range story.Tasks {
+		story.Tasks = slices.Clone(story.Tasks)
+		for i, t := range story.Tasks {
 			retainedTasks[t.ID] = storyID
+			fillProposal(&story.Tasks[i], proposals[t.ID])
 		}
+		continued[storyID] = story
 		return true
 	}
 	// A re-listing identical to its persisted rows already keeps its IDs.

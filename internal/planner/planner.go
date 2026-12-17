@@ -36,6 +36,17 @@ type Task struct {
 	DecisionRef        string   `json:"decision_ref,omitempty"`
 	VerificationScript string   `json:"verification_script"`
 	AllowedPaths       []string `json:"allowed_paths,omitempty"`
+	// Proposal fields, filled when the intent asks for follow-up proposals
+	// (ProposalRule, LintPlanProposals). The plan carries them; the release
+	// backlog does not store them.
+	Conditions []string `json:"conditions,omitempty"`
+	Expected   string   `json:"expected,omitempty"`
+	Actual     string   `json:"actual,omitempty"`
+	Evidence   []string `json:"evidence,omitempty"`
+	Repository string   `json:"repository,omitempty"`
+	Target     string   `json:"target,omitempty"`
+	Change     string   `json:"change,omitempty"`
+	Verify     string   `json:"verify,omitempty"`
 }
 
 // Story represents a functional requirement mapped to a goal
