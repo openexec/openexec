@@ -98,6 +98,13 @@ func LintPlanVerification(plan *ProjectPlan) map[string][]string {
 	return planner.LintPlanVerification(plan)
 }
 
+// LintPlanProposals reports, keyed by task ID, each proposal field a task is
+// missing and each condition ID or evidence reference not among those supplied.
+// An empty result means every task in the plan is a complete proposal.
+func LintPlanProposals(plan *ProjectPlan, conditionIDs, evidenceRefs []string) map[string][]string {
+	return planner.LintPlanProposals(plan, conditionIDs, evidenceRefs)
+}
+
 // RemapPlanIDs re-numbers colliding ids so a generated plan appends to an
 // existing backlog instead of clashing with it. Returns the count remapped.
 func RemapPlanIDs(plan *ProjectPlan, look ExistingLookup) int {

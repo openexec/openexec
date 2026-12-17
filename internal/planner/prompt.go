@@ -218,6 +218,7 @@ RULES:
 ` + RepositoryScopeRule + `
 ` + DeliveryEvidenceRule + `
 ` + CandidateCommitRule + `
+` + ProposalRule + `
 ` + OutcomeShapeRule + `
 OUTPUT FORMAT (JSON object):
 {
@@ -303,6 +304,7 @@ Generate a plan with EXACTLY ONE goal and EXACTLY ONE story. Rules:
 ` + DeliveryEvidenceRule + `
 ` + RequirementIdentityRule + `
 ` + CandidateCommitRule + `
+` + ProposalRule + `
 6. Acceptance criteria state observable behavior, not implementation steps.
 
 Return ONLY valid JSON, no markdown, in this exact shape:
@@ -334,6 +336,10 @@ dependency modeling for parallel execution.
 ` + DeliveryEvidenceRule + `
 ` + CandidateCommitRule + `
 ` + OutcomeShapeRule + `
+` + ProposalRule + `
+When the intent asks for proposals, REJECT a proposal task that lacks one of
+these fields or whose "change" is vague, such as "improve checkout": it must
+say what is changed and how.
 Reject unjustified human boundaries and missing concrete decision_reason on new HITL tasks.
 
 REVIEW THE STORIES AGAINST THESE CRITERIA:
@@ -438,6 +444,7 @@ The reviewer has analyzed the stories and provided a refactoring plan. Follow it
 ` + DeliveryEvidenceRule + `
 ` + CandidateCommitRule + `
 ` + OutcomeShapeRule + `
+` + ProposalRule + `
 ORIGINAL INTENT:
 %s
 

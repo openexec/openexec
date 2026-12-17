@@ -141,6 +141,11 @@ func rewritePlanRefs(plan *ProjectPlan, refs map[string]string) {
 			t.Description = rw(t.Description)
 			t.TechnicalStrategy = rw(t.TechnicalStrategy)
 			t.VerificationScript = rw(t.VerificationScript)
+			// Conditions and evidence are the caller's references, not plan IDs.
+			t.Expected = rw(t.Expected)
+			t.Actual = rw(t.Actual)
+			t.Change = rw(t.Change)
+			t.Verify = rw(t.Verify)
 		}
 	}
 }

@@ -110,7 +110,7 @@ func EnforceFastTrack(plan *ProjectPlan, scope string, flow string) {
 func canCompactTasks(plan *ProjectPlan, story *Story) bool {
 	ids := map[string]bool{}
 	for _, task := range story.Tasks {
-		if (task.Mode != "" && task.Mode != TaskModeAFK) || task.DecisionReason != "" || task.DecisionRef != "" || len(task.DependsOn) != 0 {
+		if (task.Mode != "" && task.Mode != TaskModeAFK) || task.DecisionReason != "" || task.DecisionRef != "" || len(task.DependsOn) != 0 || task.hasProposal() {
 			return false
 		}
 		ids[task.ID] = true
