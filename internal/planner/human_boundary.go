@@ -165,9 +165,10 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 					return od != nil && od.Mode == TaskModeHITL
 				}) {
 				ti, d := strings.TrimSpace(t.Title), strings.TrimSpace(t.Description)
-				// The description is the work; a title alone is not. Only a task
-				// with no description is compared by title.
-				if (d != "" && !strings.Contains(next.Description, d)) || (d == "" && !strings.EqualFold(ti, strings.TrimSpace(next.Title))) {
+				// The description is the work; a title alone is not. A task with no
+				// description has no work to compare, so it stays the same task only
+				// when its title is kept and no description naming work was added.
+				if (d != "" && !strings.Contains(next.Description, d)) || (d == "" && (!strings.EqualFold(ti, strings.TrimSpace(next.Title)) || strings.TrimSpace(next.Description) != "")) {
 					return fmt.Errorf("refinement removed task %s around a retained human boundary", t.ID)
 				}
 			}

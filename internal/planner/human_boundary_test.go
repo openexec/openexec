@@ -645,3 +645,34 @@ func TestDeliveryEvidenceRuleSharedAcrossPlannerPrompts(t *testing.T) {
 		}
 	}
 }
+
+// A dependent with a title but no description has no work content to compare.
+// Keeping its ID and title while a description naming other work appears is
+// unrelated work under a reused ID, and stays refused; an untouched one stays.
+func TestHumanBoundaryReusedIDOfUndescribedDependentIsRefused(t *testing.T) {
+	plan := func(desc string) *ProjectPlan {
+		return &ProjectPlan{Stories: []Story{{ID: "US-058", Title: "Terminus", Tasks: []Task{
+			{ID: "T-US-058-001", Mode: TaskModeAFK},
+			{ID: "T-US-058-002", Mode: TaskModeHITL, DecisionReason: "Owner grants access", Description: "Grant access", DependsOn: []string{"T-US-058-001"}},
+			{ID: "T-US-058-003", Title: "Record premise", Description: desc, Mode: TaskModeAFK, DependsOn: []string{"T-US-058-002"}},
+		}}}}
+	}
+	for name, tc := range map[string]struct {
+		desc   string
+		accept bool
+	}{
+		"other work under kept title": {"Rotate the audit log", false},
+		"unchanged":                   {"", true},
+	} {
+		for _, review := range []*PlanReview{{Assessment: "silent"}, {Assessment: "T-US-058-003 is wrong", KeyIssues: json.RawMessage(`["remove T-US-058-003"]`)}} {
+			raw, _ := json.Marshal(plan(tc.desc))
+			_, err := New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", plan(""), review)
+			if tc.accept && err != nil {
+				t.Fatalf("%s: refused: %v", name, err)
+			}
+			if !tc.accept && (err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-058-003 around a retained human boundary")) {
+				t.Fatalf("%s: accepted: %v", name, err)
+			}
+		}
+	}
+}
