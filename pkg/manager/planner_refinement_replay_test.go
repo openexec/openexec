@@ -60,12 +60,13 @@ func TestReviewedPlanRefinementDroppingBoundaryDependentByAccidentIsRefused(t *t
 // not a real continuation.
 func TestReviewedPlanRefinementReplacingBoundaryDependentNeedsTheSameWork(t *testing.T) {
 	for _, tc := range []struct {
-		name, script, desc, id string
-		accepted               bool
+		name, script, desc, id, title string
+		accepted                      bool
 	}{
-		{"same work", "go test ./premise", "Record the premise in the Console", "record", true},
-		{"unrelated work, same graph", "go test ./premise", "Rotate the audit log", "record", false},
-		{"unrelated work under the reused ID", "go test ./premise", "Rotate the audit log", "apply", false},
+		{"same work", "go test ./premise", "Record the premise in the Console", "record", "Record", true},
+		{"unrelated work, same graph", "go test ./premise", "Rotate the audit log", "record", "Record", false},
+		{"unrelated work under the reused ID", "go test ./premise", "Rotate the audit log", "apply", "Record", false},
+		{"reused ID and title, other work", "go test ./premise", "Rotate the audit log", "apply", "Record premise", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newSchedulerTestEnv(t)
@@ -84,7 +85,7 @@ func TestReviewedPlanRefinementReplacingBoundaryDependentNeedsTheSameWork(t *tes
 						planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{"apply"}}), nil
 				}
 				return plan(prepare, decision,
-					planner.Task{ID: tc.id, Title: "Record", Description: tc.desc, Mode: planner.TaskModeAFK, VerificationScript: tc.script, DependsOn: []string{"decision"}},
+					planner.Task{ID: tc.id, Title: tc.title, Description: tc.desc, Mode: planner.TaskModeAFK, VerificationScript: tc.script, DependsOn: []string{"decision"}},
 					planner.Task{ID: "final", Title: "Terminus", Mode: planner.TaskModeAFK, DependsOn: []string{tc.id}}), nil
 			})
 			e.mgr.cfg.PlanReviewer = fixedPlanCompletion(`{"approved":false,"assessment":"Task apply touches files out of order"}`)

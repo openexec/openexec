@@ -156,8 +156,8 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 			// not asking for its removal. A drop nothing replaces is loss and
 			// stays refused, as is any task the boundary itself needs.
 			// The same ID is not the same work: a dependent of the boundary
-			// whose ID now names a task with neither its title nor its
-			// description is unrelated work that took the ID, and the original
+			// whose ID now names a task that no longer carries its
+			// description (its title when it has none) is unrelated work that took the ID, and the original
 			// work is lost.
 			if next != nil && t.Mode != TaskModeHITL && (strings.TrimSpace(t.Title) != "" || strings.TrimSpace(t.Description) != "") &&
 				slices.ContainsFunc(t.DependsOn, func(dep string) bool {
@@ -165,7 +165,9 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 					return od != nil && od.Mode == TaskModeHITL
 				}) {
 				ti, d := strings.TrimSpace(t.Title), strings.TrimSpace(t.Description)
-				if !(ti != "" && strings.EqualFold(ti, strings.TrimSpace(next.Title))) && !(d != "" && strings.Contains(next.Description, d)) {
+				// The description is the work; a title alone is not. Only a task
+				// with no description is compared by title.
+				if (d != "" && !strings.Contains(next.Description, d)) || (d == "" && !strings.EqualFold(ti, strings.TrimSpace(next.Title))) {
 					return fmt.Errorf("refinement removed task %s around a retained human boundary", t.ID)
 				}
 			}

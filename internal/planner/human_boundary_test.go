@@ -559,14 +559,16 @@ func TestHumanBoundaryRefinementMayDropADependentTheTerminusNoLongerNeeds(t *tes
 	}
 	// Reused ID: 003 stays in the graph under the same ID and the same edges,
 	// but names unrelated work, as when Siivous reused an old ID after moving
-	// the boundary. The original work is lost, so it is refused; a reworded
-	// task that keeps its title or description is a legitimate edit.
+	// the boundary. The original work is lost, so it is refused, even when
+	// the title is kept; a task that still carries the description is a
+	// legitimate edit.
 	for name, tc := range map[string]struct {
 		task   Task
 		accept bool
 	}{
-		"unrelated work": {Task{ID: "T-US-058-003", Title: "Rotate logs", Description: "Rotate the audit log", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-002"}}, false},
-		"reworded":       {Task{ID: "T-US-058-003", Title: "Record premise", Description: "Rotate the audit log", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-002"}}, true},
+		"unrelated work":         {Task{ID: "T-US-058-003", Title: "Rotate logs", Description: "Rotate the audit log", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-002"}}, false},
+		"same title, other work": {Task{ID: "T-US-058-003", Title: "Record premise", Description: "Rotate the audit log", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-002"}}, false},
+		"extended":               {Task{ID: "T-US-058-003", Title: "Other title", Description: "Record the premise in the Console, then link it", Mode: TaskModeAFK, VerificationScript: "go test ./premise", DependsOn: []string{"T-US-058-002"}}, true},
 	} {
 		next = plan()
 		next.Stories[0].Tasks = []Task{tasks[0], tasks[1], tc.task, tasks[3]}
