@@ -107,11 +107,36 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 		}
 		return id
 	}
+	// Retained automatic work the refinement folded into another task. A
+	// neighbour is not an owner decision, so a merge repair may remove it; the
+	// edges that pointed at it follow the task that took it over.
+	absorbed := foldedNeighbours(original, refined, retained, present, taskIDs)
 	taskID := func(id string) string {
 		if next, ok := taskIDs[id]; ok {
 			return next
 		}
+		if next, ok := absorbed[id]; ok {
+			return next
+		}
 		return id
+	}
+	if len(absorbed) > 0 {
+		// No task of the refined plan may keep an edge to an id that is gone.
+		for i := range refined.Stories {
+			for j := range refined.Stories[i].Tasks {
+				t := &refined.Stories[i].Tasks[j]
+				var deps []string
+				for _, dep := range t.DependsOn {
+					dep = taskID(dep)
+					if dep != "" && dep != t.ID && !slices.Contains(deps, dep) {
+						deps = append(deps, dep)
+					}
+				}
+				if !slices.Equal(deps, t.DependsOn) {
+					t.DependsOn = deps
+				}
+			}
+		}
 	}
 	// Edges as the refinement proposed them: restoring edges below must not
 	// make a story look tied to the original one.
@@ -142,6 +167,11 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 		}
 		for _, t := range s.Tasks {
 			if !retained[t.ID] {
+				continue
+			}
+			// Automatic work the refinement dropped outright has nothing left
+			// to check; its edges were removed above.
+			if gone, ok := absorbed[t.ID]; ok && gone == "" {
 				continue
 			}
 			// A story split may move the task to another story. Resolve by
@@ -180,13 +210,86 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 			// it would point at a task that no longer exists.
 			for _, dep := range t.DependsOn {
 				dep = taskID(dep)
-				if present[dep] && !slices.Contains(next.DependsOn, dep) {
+				if present[dep] && dep != next.ID && !slices.Contains(next.DependsOn, dep) {
 					next.DependsOn = append(next.DependsOn, dep)
 				}
 			}
 		}
 	}
 	return nil
+}
+
+// foldedNeighbours finds retained automatic tasks missing from the refinement
+// and maps each to the automatic task that took it over: a task that waited on
+// the removed one and now waits on everything the removed one waited on, or
+// that names the removed id. A neighbour with no such task was dropped and maps
+// to "", so edges to it are removed. A human task is never folded or dropped.
+func foldedNeighbours(original, refined *ProjectPlan, retained, present map[string]bool, renumbered map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, s := range original.Stories {
+		for _, x := range s.Tasks {
+			if !retained[x.ID] || x.Mode == TaskModeHITL || present[x.ID] {
+				continue
+			}
+			if _, moved := renumbered[x.ID]; moved {
+				continue
+			}
+			var xdeps []string
+			for _, d := range x.DependsOn {
+				if present[d] {
+					xdeps = append(xdeps, d)
+				}
+			}
+			for _, os := range original.Stories {
+				for _, y := range os.Tasks {
+					if y.ID == x.ID || !present[y.ID] || y.Mode == TaskModeHITL {
+						continue
+					}
+					cur, _, n := findTaskAnywhere(refined, y.ID)
+					if n != 1 || cur.Mode == TaskModeHITL {
+						continue
+					}
+					waited := slices.Contains(y.DependsOn, x.ID) && len(xdeps) > 0 &&
+						!slices.ContainsFunc(xdeps, func(d string) bool { return d != y.ID && !slices.Contains(cur.DependsOn, d) })
+					named := strings.Contains(cur.Title+"\n"+cur.Description+"\n"+cur.TechnicalStrategy, x.ID)
+					if waited || named {
+						if _, taken := out[x.ID]; !taken {
+							out[x.ID] = y.ID
+						}
+					}
+				}
+			}
+			if _, taken := out[x.ID]; !taken && droppedInPlace(original, refined, s, x) {
+				out[x.ID] = ""
+			}
+		}
+	}
+	return out
+}
+
+// droppedInPlace reports whether a dropped automatic neighbour x of story s may
+// simply go: its story is still in the plan and every human task next to it is
+// still in that story under its own id. A boundary that moved, was renumbered
+// or lost its story is a restructuring whose neighbours cannot be judged here.
+func droppedInPlace(original, refined *ProjectPlan, s Story, x Task) bool {
+	if !slices.ContainsFunc(refined.Stories, func(rs Story) bool { return rs.ID == s.ID }) {
+		return false
+	}
+	for _, os := range original.Stories {
+		for _, h := range os.Tasks {
+			if h.Mode != TaskModeHITL {
+				continue
+			}
+			if !slices.Contains(h.DependsOn, x.ID) && !slices.Contains(x.DependsOn, h.ID) {
+				continue
+			}
+			_, home, n := findTaskAnywhere(refined, h.ID)
+			if n != 1 || home != os.ID || os.ID != s.ID {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // splitFrom reports whether story home is tied to the original story: it
