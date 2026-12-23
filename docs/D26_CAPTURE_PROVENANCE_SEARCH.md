@@ -361,3 +361,97 @@ scope under the `d26-search-reach` default.
   unverified here.
 - The parent's capture criteria and `TestD26PrivateOccurrenceEvidence` are not
   claimed to pass.
+
+## Seventh pass (2026-12-23): receipts of the 2026-12-12 durable searches
+
+This pass ran no new search. It incorporates the receipts of three durable
+searches that ran on 2026-12-12 and states, for each, how it handled content
+matching, symlinks, archives, `.git` and `node_modules`. The handling below is
+read from the script source and the job records, not from memory. Counts are the
+supervisor's figures from task addenda 3-7; this pass re-checked only what is
+marked "checked in this pass".
+
+### Traceable receipts
+
+| Run | Job record (`/mnt/data1/projects/owner-model/.jobs/`) | Script (`/mnt/data1/projects/.agent-console-gate/d26-search/`) | Receipts directory | Wall time | Status |
+| --- | --- | --- | --- | --- | --- |
+| `d26-search-20261212` (started 2026-12-12 00:07:23Z) | `d26-search-20261212.json` (+ `.log`) | `d26_hash_search.py` | `state/` | 6,611.9 s, 6,600 s bound (stopped by its bound, not by finishing) | `finished`, attempts 1 |
+| `d26-resume-20261212` | `d26-resume-20261212.json` (+ `.log`) | `d26_hash_search.py` (same, resumes by skipping units with a receipt) | `state/` | 438.7 s | `finished`, attempts 1 |
+| `d26-remaining-20261212` | `d26-remaining-20261212.json` (+ `.log`) | `d26_remaining_search.py` | `state-remaining/` | 2,148.5 s | `finished`, attempts 1; log ends `ALL UNITS DONE` |
+
+Checked in this pass (read-only listing of the receipt directories):
+
+- `state/` holds **1,393** per-unit JSON receipts; `state-remaining/` holds
+  **11,756**. Both equal the addenda.
+- No receipt in either directory has a non-empty `matches` list
+  (`grep -L -F '"matches": []' -r state state-remaining` printed nothing).
+- The two scripts are the same code except for `SPECS` and the receipt directory.
+  The file `d26_hash_search.py` is the one a previous pass of this task wrote;
+  it ran under the supervisor's units, not in that pass.
+
+### Handling, per search (read from the scripts)
+
+| Aspect | Both scripts |
+| --- | --- |
+| Match | SHA-256 of bytes against the target hash, streamed in 1 MiB reads. Names are never used. Receipts keep counts, error class names and matching locations only, never contents. |
+| Symlinks | Not followed (`is_symlink` checked first for files and directories, directory units skip links). Each skipped link is counted. |
+| Archives | `.zip .tar .tgz .gz .bz2 .xz .tbz2 .txz .jar .whl` by extension; zip via `zipfile`, tar via `tarfile` (content-sniffed). Regular members are streamed into the hash, not written out. |
+| Nested archives | A member with an archive extension is read into memory and opened again if it is under 256 MiB and nesting depth is below 3. Larger or deeper ones are hashed as a whole file but not opened. |
+| Single-file compression | `.gz .bz2 .xz` that is not a tar is decompressed as a stream and the output hashed. |
+| `.git` | Walked as an ordinary directory: loose and pack files hashed as raw bytes. Git objects were **not decoded**; a capture stored only as a Git blob would not be found. |
+| `node_modules` | Walked as an ordinary directory, not skipped. |
+| Not opened | `.7z`, `.rar`, encrypted members, formats with other extensions. |
+| Errors | Counted by class per unit, not discarded. |
+
+Per-run scope (`SPECS`):
+
+- `d26_hash_search.py`: `/home/perttu` minus `.agent-console` and
+  `/mnt/data1` minus `projects` and `backups` in **full** mode (every file);
+  `/home/perttu/.agent-console`, `/mnt/data1/projects` and `/mnt/data1/backups`
+  in **partial** mode (only files of 64 MiB or more, plus archive members of
+  archive-named files; smaller loose files were counted as skipped).
+- `d26_remaining_search.py`: `/tmp`, `/var/tmp`, `/mnt/data2`, all full mode.
+
+### Results (supervisor figures, addenda 4, 5 and 7; not re-measured here)
+
+| Run | Files hashed | Archive members hashed | Other | Matches |
+| --- | ---: | ---: | --- | --- |
+| `d26-search` first wrapper (addendum 4) | 15,756,043 | 667,574 | 5,415,082 small files skipped (partial roots); 1,295 receipts, 98 planned units still without one | 0 |
+| after `d26-resume` (addendum 5; cumulative over `state/`) | 15,756,407 | 705,375 | 8,331,144 small files skipped (partial roots); 242,501 symlinks skipped; nested depth 3 / 256 MiB bound; all planned units have a receipt | 0 |
+| `d26-remaining` (addendum 7; `state-remaining/`) | 3,371,731 | 454,170 | 4 nested archives; 660 single-file decompressions; 1,454 symlinks skipped | 0 |
+
+Errors, cumulative over `state/` (addendum 5): 29 PermissionError, 15
+FileNotFoundError, 41 BadZipFile, 62 ReadError, 20 BadGzipFile, 14 OSError, 4
+RuntimeError, 2 error, 1 NotImplementedError. Errors over `state-remaining/`
+(addendum 7): 33 PermissionError, 40 BadGzipFile, 1 BadZipFile.
+
+The per-root split of the `state/` totals is in the per-unit receipts and is
+not summarized here: **not recorded in this document**. The numbers are the
+addenda's; this pass did not sum the receipts. The 1,584,117 files and 30,949
+members in the task description do not appear in the addenda available to this
+pass and are still **unverified**; they are not combined with the counts above.
+The earlier fifth-pass counts overlap these roots and were taken at a different
+time; the two sets are not reconciled.
+
+### Handling of the earlier searches
+
+| Search | Content hash | Symlinks | Archives | `.git` | `node_modules` |
+| --- | --- | --- | --- | --- | --- |
+| First three roots (first pass) | yes (as recorded above) | not recorded | not recorded | not recorded | not recorded |
+| Fifth pass | yes | not followed, counted | as in its Method section | raw bytes, objects not decoded | walked |
+| Sixth pass | no search ran | n/a | n/a | n/a | n/a |
+
+### Outcome
+
+- No receipt holds a match. No file with the target hash was located, so no
+  source (path or archive, plus date) is recorded. The location criterion
+  (moved to follow-up `8bd8d7c7b712a84b972669eeb0cb2ca1`) stays **unmet**.
+- Not proof of absence. Not searched or not covered: files under 64 MiB loose in
+  the three partial roots (counted as skipped; only the first-pass search
+  covered them, under the limits stated earlier), unreadable paths and corrupt
+  archives (errors above), skipped symlinks, nested archives beyond depth 3 or
+  256 MiB, undecoded Git objects, unopened archive formats, `/mnt/nas542`,
+  `/mnt/predictions` and anything off this host. Roots are point-in-time.
+- No capture was created, copied or reconstructed, and
+  `scripts/provision-d26-capture.sh` was not run. The parent's capture criteria
+  and `TestD26PrivateOccurrenceEvidence` are not claimed to pass.
