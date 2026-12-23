@@ -310,6 +310,13 @@ search. Scope was the owner default for `d26-search-reach`: local disks only;
 Errors were counted, not discarded; unreadable directories and corrupt
 archive members were skipped and are unsearched.
 
+**Provenance of these figures: unverified.** They are the fifth pass's own
+tool output as it reported them at the time. No raw receipt or command output
+for this table is committed or attached to this report, and the numbers were
+not re-measured by later passes. Read them as that pass's account, not as
+independently reproducible evidence; nothing below depends on them to claim a
+match or an absence.
+
 ### Outcome
 
 - No file with the target hash was found in any root searched. No source
@@ -411,8 +418,25 @@ ran), matches **0**. Handling of symlinks, archives, `.git` and `node_modules`:
 
 ### Unsearched, therefore unknown
 
-Unchanged from the sixth pass: the run-requests store and the other worktrees
-under `/home/perttu/.agent-console`; the 576 files of 64 MiB or more in the
+Carries forward the sixth pass's list and the fifth pass's recorded limits:
+
+- the run-requests store: files below 64 MiB were hashed by an earlier
+  invocation (204 files, 0 matches, stderr discarded, so errors are not
+  recorded); files of 64 MiB or more, archive members and unreadable paths there
+  are unsearched;
+- the other worktrees under `/home/perttu/.agent-console`;
+- unreadable files and directories skipped with PermissionError or
+  FileNotFoundError in the fifth pass (`/tmp`, `/var/tmp`, `/mnt/data2`,
+  `/mnt/data1`);
+- corrupt or undecompressible members from the fifth pass (decompress OSError,
+  BadZipFile, tar ReadError), encrypted members, and archive formats it did not
+  open (`.7z`, `.rar`, extensions not listed);
+- Git objects: `.git` was hashed as raw bytes only, so a capture stored as a
+  decoded Git blob would not be found;
+- the 2026-12-12 durable search's roots, errors and exclusions (receipts not
+  supplied, so their coverage is unknown);
+
+and also: the 576 files of 64 MiB or more in the
 three wide roots; archive members in the backup archives (credential members
 `auth.json`, `env`, `state.json` never to be opened); nested and
 single-file-compressed archives outside the fifth-pass roots; the tail of
