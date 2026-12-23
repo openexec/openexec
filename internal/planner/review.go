@@ -178,6 +178,7 @@ func (p *Planner) RefinePlanWithSchemaCorrection(ctx context.Context, intent str
 		return nil, err
 	}
 	carryGoals(plan, refined)
+	carryProposals(plan, refined)
 	return refined, nil
 }
 

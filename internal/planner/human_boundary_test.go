@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -481,5 +482,216 @@ func TestDeliveryEvidenceRuleSharedAcrossPlannerPrompts(t *testing.T) {
 		if !strings.Contains(DeliveryEvidenceRule, want) {
 			t.Fatalf("delivery evidence rule lost %q", want)
 		}
+	}
+}
+
+// A boundary whose ID went to automatic work is folded into a new task only
+// when that task is the same decision. An unrelated or uncertain new question
+// is no answer to the old one: the old question and the work waiting on it stay.
+func TestHumanBoundaryReusedIDKeepsBoundaryUnlessSameDecision(t *testing.T) {
+	const reason = "Owner must grant production access"
+	draft := func() *ProjectPlan {
+		return &ProjectPlan{Stories: []Story{{ID: "US-001", Title: "Deliver", Tasks: []Task{
+			{ID: "T-US-001-001", Title: "Prepare", Mode: TaskModeAFK},
+			{ID: "T-US-001-002", Title: "Grant access", Description: "Grant it", Mode: TaskModeHITL, DecisionReason: reason, DecisionRef: "decision:access", DependsOn: []string{"T-US-001-001"}},
+			{ID: "T-US-001-003", Title: "Apply", Mode: TaskModeAFK, DependsOn: []string{"T-US-001-002"}},
+		}}}}
+	}
+	// The boundary's ID goes to automatic work, its dependent loses the edge
+	// and the refinement adds the given owner questions.
+	reuse := func(asks ...Task) *ProjectPlan {
+		p := draft()
+		p.Stories[0].Tasks[1] = Task{ID: "T-US-001-002", Title: "Write the script", Mode: TaskModeAFK, DependsOn: []string{"T-US-001-001"}}
+		p.Stories[0].Tasks[2].DependsOn = nil
+		p.Stories[0].Tasks = append(p.Stories[0].Tasks, asks...)
+		return p
+	}
+	ask := func(id, why, ref string) Task {
+		return Task{ID: id, Title: "Ask " + id, Mode: TaskModeHITL, DecisionReason: why, DecisionRef: ref}
+	}
+	refine := func(original, next *ProjectPlan) (*ProjectPlan, error) {
+		raw, _ := json.Marshal(next)
+		return New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", original, &PlanReview{Assessment: "rework"})
+	}
+	// keeps asserts the original question survived under a fresh id and that
+	// the dependent waits for it.
+	keeps := func(t *testing.T, original, next *ProjectPlan) {
+		t.Helper()
+		got, err := refine(original, next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := got.Validate(); err != nil {
+			t.Fatalf("refined plan invalid: %v", err)
+		}
+		want := original.Stories[0].Tasks[1]
+		i := slices.IndexFunc(got.Stories[0].Tasks, func(c Task) bool { return c.Title == want.Title })
+		if i < 0 {
+			t.Fatalf("owner boundary dropped: %+v", got.Stories[0].Tasks)
+		}
+		want.ID = got.Stories[0].Tasks[i].ID
+		if !reflect.DeepEqual(got.Stories[0].Tasks[i], want) {
+			t.Fatalf("boundary changed: %+v", got.Stories[0].Tasks[i])
+		}
+		apply, _ := refinedTask(got, "T-US-001-003")
+		if !reflect.DeepEqual(apply.DependsOn, []string{want.ID}) {
+			t.Fatalf("dependent no longer waits for the owner: %v", apply.DependsOn)
+		}
+	}
+
+	for name, asks := range map[string][]Task{
+		"unrelated question":            {ask("T-US-001-004", "Owner must choose the retention period", "")},
+		"reworded reason":               {ask("T-US-001-004", "Owner must grant the production access", "")},
+		"same reason other reference":   {ask("T-US-001-004", reason, "decision:billing")},
+		"two candidates for one reason": {ask("T-US-001-004", reason, ""), ask("T-US-001-005", reason, "")},
+	} {
+		t.Run(name, func(t *testing.T) { keeps(t, draft(), reuse(asks...)) })
+	}
+
+	// One question cannot stand in for two boundaries that share a reason.
+	t.Run("two boundaries share the reason", func(t *testing.T) {
+		other := Task{ID: "T-US-001-007", Title: "Grant again", Mode: TaskModeHITL, DecisionReason: reason}
+		original, next := draft(), reuse(ask("T-US-001-004", reason, ""))
+		original.Stories[0].Tasks = append(original.Stories[0].Tasks, other)
+		next.Stories[0].Tasks = append(next.Stories[0].Tasks, other)
+		keeps(t, original, next)
+	})
+
+	t.Run("same decision in a new untied story", func(t *testing.T) {
+		next := reuse()
+		next.Stories = append(next.Stories, Story{ID: "US-002", Title: "Ask", Tasks: []Task{ask("T-US-002-001", reason, "")}})
+		got, err := refine(draft(), next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		apply, _ := refinedTask(got, "T-US-001-003")
+		if !reflect.DeepEqual(apply.DependsOn, []string{"T-US-002-001"}) {
+			t.Fatalf("dependent not moved to the replacement: %v", apply.DependsOn)
+		}
+	})
+
+	// The same rule where the boundary's id disappeared instead of being
+	// reused: one question cannot absorb two boundaries, and a question about
+	// another decision is not a renumbering.
+	t.Run("removed boundaries are not folded together", func(t *testing.T) {
+		original := draft()
+		original.Stories[0].Tasks = append(original.Stories[0].Tasks, Task{ID: "T-US-001-007", Title: "Grant again", Mode: TaskModeHITL, DecisionReason: reason})
+		next := draft()
+		next.Stories[0].Tasks[1] = ask("T-US-001-004", reason, "")
+		next.Stories[0].Tasks[2].DependsOn = []string{"T-US-001-004"}
+		got, err := refine(original, next)
+		if err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-001-002") {
+			t.Fatalf("want removal refusal, got %+v %v", got, err)
+		}
+	})
+
+	t.Run("removed boundary is not another reference", func(t *testing.T) {
+		next := draft()
+		next.Stories[0].Tasks[1] = ask("T-US-001-004", reason, "decision:billing")
+		next.Stories[0].Tasks[2].DependsOn = []string{"T-US-001-004"}
+		got, err := refine(draft(), next)
+		if err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-001-002") {
+			t.Fatalf("want removal refusal, got %+v %v", got, err)
+		}
+	})
+
+	t.Run("dependent cannot be removed", func(t *testing.T) {
+		next := reuse(ask("T-US-001-004", "Owner must choose the retention period", ""))
+		next.Stories[0].Tasks = slices.Delete(next.Stories[0].Tasks, 2, 3)
+		got, err := refine(draft(), next)
+		if err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-001-003") {
+			t.Fatalf("want removal refusal, got %+v %v", got, err)
+		}
+	})
+
+	t.Run("same decision under a new id", func(t *testing.T) {
+		moved := ask("T-US-001-004", " "+reason+" ", "")
+		moved.Description = "Reworded"
+		got, err := refine(draft(), reuse(moved))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := got.Validate(); err != nil {
+			t.Fatalf("refined plan invalid: %v", err)
+		}
+		if len(got.Stories[0].Tasks) != 4 {
+			t.Fatalf("owner asked twice: %+v", got.Stories[0].Tasks)
+		}
+		task, _ := refinedTask(got, "T-US-001-004")
+		if task.DecisionRef != "decision:access" || task.Description != "Grant it" || !reflect.DeepEqual(task.DependsOn, []string{"T-US-001-001"}) {
+			t.Fatalf("replacement does not carry the decision: %+v", *task)
+		}
+		apply, _ := refinedTask(got, "T-US-001-003")
+		if !reflect.DeepEqual(apply.DependsOn, []string{"T-US-001-004"}) {
+			t.Fatalf("dependent not moved to the replacement: %v", apply.DependsOn)
+		}
+	})
+}
+
+func TestHumanBoundaryRefinementDoesNotWriteTheBoundaryOntoReusedWork(t *testing.T) {
+	// Lennot cf886109 on 12-12: the draft's T-US-083-001 was an owner step
+	// ("Document the version route deployment and the owner's deploy"). Review
+	// said it was mis-modeled; refinement split it into T-US-084-001 (agent
+	// docs) and T-US-084-002 (owner deploys) and gave T-US-083-001 to the
+	// D1.sh rewrite. The rewrite must stay agent work.
+	draft := func() *ProjectPlan {
+		return &ProjectPlan{Stories: []Story{
+			{ID: "US-082", Title: "Route", Tasks: []Task{{ID: "T-US-082-001", Title: "Return the revision", Mode: TaskModeAFK}}},
+			{ID: "US-083", Title: "Deploy", DependsOn: []string{"US-082"}, Tasks: []Task{
+				{ID: "T-US-083-001", Title: "Document the deployment and the owner's deploy", Description: "Write docs/DEPLOY.md; the owner deploys.", Mode: TaskModeHITL, DecisionReason: "Deploying is an external effect only the owner can take."},
+			}},
+		}}
+	}
+	rewrite := Task{ID: "T-US-083-001", Title: "Rewrite D1.sh to read the served revision", Description: "Replace the text-token checks in D1.sh.", Mode: TaskModeAFK}
+	refine := func(next *ProjectPlan) *ProjectPlan {
+		t.Helper()
+		raw, _ := json.Marshal(next)
+		got, err := New(&mockProvider{response: string(raw)}).RefinePlan(context.Background(), "intent", draft(), &PlanReview{Assessment: "T-US-083-001 is mis-modeled"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := got.Validate(); err != nil {
+			t.Fatalf("refined plan invalid: %v", err)
+		}
+		return got
+	}
+	find := func(p *ProjectPlan, id string) *Task {
+		task, _ := refinedTask(p, id)
+		return task
+	}
+
+	moved := draft()
+	moved.Stories[1].Tasks = []Task{rewrite}
+	moved.Stories = append(moved.Stories, Story{ID: "US-084", Title: "Hand over", DependsOn: []string{"US-083"}, Tasks: []Task{
+		{ID: "T-US-084-001", Title: "Document the deployment", Mode: TaskModeAFK},
+		{ID: "T-US-084-002", Title: "Owner deploys", Mode: TaskModeHITL, DecisionReason: "Deploying is an external effect that only the owner can take.", DependsOn: []string{"T-US-084-001"}},
+	}})
+	got := refine(moved)
+	if task := find(got, "T-US-083-001"); !reflect.DeepEqual(*task, rewrite) {
+		t.Fatalf("reused id became the draft's owner step: %+v", *task)
+	}
+	// The new question rewords the reason, so it is not established as the same
+	// decision: the draft's question stays as well.
+	if boundary := find(got, "T-US-083-002"); boundary == nil || boundary.DecisionReason != draft().Stories[1].Tasks[0].DecisionReason {
+		t.Fatalf("owner step dropped for a reworded question: %+v", got.Stories[1].Tasks)
+	}
+
+	// Kuvalinkki T-US-016-001 and T-US-023-001: the id went to agent work and
+	// nothing new asks the owner. The work keeps the id and the owner is still
+	// asked what was planned, under a fresh id.
+	kept := draft()
+	kept.Stories[1].Tasks = []Task{rewrite}
+	got = refine(kept)
+	if task := find(got, "T-US-083-001"); !reflect.DeepEqual(*task, rewrite) {
+		t.Fatalf("reused id became the draft's owner step: %+v", *task)
+	}
+	boundary := find(got, "T-US-083-002")
+	if boundary == nil {
+		t.Fatalf("owner step dropped: %+v", got.Stories[1].Tasks)
+	}
+	want := draft().Stories[1].Tasks[0]
+	want.ID = "T-US-083-002"
+	if !reflect.DeepEqual(*boundary, want) {
+		t.Fatalf("owner step not kept as planned: %+v", *boundary)
 	}
 }
