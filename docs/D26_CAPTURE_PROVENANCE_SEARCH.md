@@ -361,3 +361,71 @@ scope under the `d26-search-reach` default.
   unverified here.
 - The parent's capture criteria and `TestD26PrivateOccurrenceEvidence` are not
   claimed to pass.
+
+## Seventh pass (2026-12-23): 2026-12-12 durable search recorded, no new search ran
+
+Target hash: `0cbc9da8b5a6ed7d03db2b4a0a8ac16818f1c648f3db776090c83651bba20708`.
+Matching is by content hash, never filename. Verdict: criterion 1 is **unmet**.
+No file with the target hash is located, so no source (path, or archive and
+member, plus date) can be recorded. The earlier sections above are unchanged.
+
+### Owner decision
+
+`d26-host-sweep-authority` (authorize a read-only host hash sweep) is open. The
+supervisor's default, applied on 2026-12-23 04:46Z, is **document only**. No
+sweep was authorized for this pass.
+
+### The 2026-12-12 durable search (receipts not supplied)
+
+The task evidence says a durable search on 2026-12-12 has receipts and zero
+matches in its searched roots, with errors and exclusions. Those receipts are
+not in this repository (a search of the checkout for `2026-12-12` and `20261212`
+before this edit found nothing) and were not supplied to this pass. Nothing is
+back-filled from memory or from the task-description figures.
+
+| Field | Value |
+| --- | --- |
+| Roots searched | not recorded |
+| Files hashed, per root | not recorded |
+| Archive members hashed, per root | not recorded |
+| Errors, per root | not recorded |
+| Matches | task evidence says zero in its searched roots; per-root split not recorded |
+| Exclusions | task evidence says there were some; which ones: not recorded |
+| Symlink handling | not recorded |
+| Archive handling (nested, single-file compressed) | not recorded |
+| `.git` handling (Git objects decoded or not) | not recorded |
+| `node_modules` handling | not recorded |
+
+The figures 1,584,117 files and 30,949 archive members remain **unverified
+here**; they are not attributed to this search.
+
+### This pass's own attempt
+
+| Step | Command (argv) | Result |
+| --- | --- | --- |
+| Hash the capture path directly | `sha256sum /home/perttu/.agent-console/run-requests/d26bd137975612543c90e5b983f60db8.json` via `run_command` | refused: the path "is outside the task's checkout"; existence not checked |
+
+Counts: files hashed **0**, archive members hashed **0**, errors **0** (nothing
+ran), matches **0**. Handling of symlinks, archives, `.git` and `node_modules`:
+**not applicable, no new search ran**.
+
+### Unsearched, therefore unknown
+
+Unchanged from the sixth pass: the run-requests store and the other worktrees
+under `/home/perttu/.agent-console`; the 576 files of 64 MiB or more in the
+three wide roots; archive members in the backup archives (credential members
+`auth.json`, `env`, `state.json` never to be opened); nested and
+single-file-compressed archives outside the fifth-pass roots; the tail of
+`/mnt/data1` and `/home/perttu` outside `.agent-console` from the fifth pass;
+`/mnt/nas542`, `/mnt/predictions` and anything off this host. Absence in any of
+these is **unknown**; absence is not claimed beyond the searched set.
+
+### Outcome
+
+- Criterion 1 is **unmet**. The delivery report says the same.
+- `TestD26PrivateOccurrenceEvidence` is not claimed to pass; it still fails
+  without an authentic file. No test, `testdata`, hash or provisioning script
+  changed, and nothing was copied or synthesized.
+- To close this: supply the 2026-12-12 receipts for recording, and have the
+  owner authorize the sweep (`d26-host-sweep-authority`) through the durable
+  runner.
