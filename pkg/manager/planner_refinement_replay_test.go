@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openexec/openexec/internal/planner"
 )
@@ -100,6 +102,172 @@ func TestReviewedPlanRefinementReplacingBoundaryDependentNeedsTheSameWork(t *tes
 			if !tc.accepted && !refused {
 				t.Fatalf("unrelated same-graph work accepted: %v", err)
 			}
+		})
+	}
+}
+
+// The failing Siivous shape replayed through Manager.Plan from the retained
+// excerpts (testdata, events 39, 41 and 46). Not a replay of the full run: the
+// goal, baseline and story fields around the tasks are scaffolding.
+//
+// The refinement moved the HITL task and the D1 reader to US-064, reused
+// T-US-058-001 and -002 for unrelated work, and left out T-US-058-003, the
+// dependent of the HITL task. The two cases that give that ID back to a task
+// are derived from the excerpts, not observed in the run.
+func TestReviewedPlanRefinementReplaysSiivousExcerpts(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "siivous-e2a30043-excerpts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	type excerpt struct {
+		Story string `json:"story"`
+		planner.Task
+	}
+	var fixture struct {
+		Original []excerpt `json:"original_tasks"`
+		Review   string    `json:"review_assessment"`
+		Refined  []excerpt `json:"refined_tasks"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	encode := func(tasks []excerpt) string {
+		// The baseline and roles only let a two-story refinement pass the
+		// outcome shape lint; the boundary check runs before it.
+		p := &planner.ProjectPlan{
+			Goals:    []planner.Goal{{ID: "G-001", Title: "Deliver"}},
+			Baseline: &planner.Baseline{Approach: "none", Result: "none", Bar: "checks pass", Verdict: planner.VerdictBuild, Source: "fixture"},
+		}
+		for _, e := range tasks {
+			if n := len(p.Stories); n == 0 || p.Stories[n-1].ID != e.Story {
+				role := planner.RoleCore
+				if n == 0 {
+					role = planner.RoleSkeleton
+				}
+				p.Stories = append(p.Stories, planner.Story{ID: e.Story, GoalID: "G-001", Title: "Story " + e.Story, VerificationScript: "make observe-fixtures", Role: role, RealExample: "docs/deployment"})
+			}
+			s := &p.Stories[len(p.Stories)-1]
+			s.Tasks = append(s.Tasks, e.Task)
+		}
+		out, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(out)
+	}
+	review, err := json.Marshal(map[string]any{"approved": false, "assessment": fixture.Review})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wire, diagrams := fixture.Original[2], fixture.Refined[0]
+	if wire.ID != "T-US-058-003" || diagrams.ID != "T-US-058-001" {
+		t.Fatalf("fixture order changed: %s %s", wire.ID, diagrams.ID)
+	}
+	// The unrelated diagram work of event 46 under the dependent's ID, and the
+	// dependent's own definition kept under it.
+	unrelated := diagrams
+	unrelated.ID, unrelated.DependsOn = wire.ID, wire.DependsOn
+	withDependent := func(e excerpt) []excerpt {
+		return append([]excerpt{fixture.Refined[0], fixture.Refined[1], e}, fixture.Refined[2:]...)
+	}
+	for _, tc := range []struct {
+		name     string
+		refined  []excerpt
+		accepted bool
+	}{
+		{"as refined at event 46", fixture.Refined, false},
+		{"unrelated work under the dependent's ID", withDependent(unrelated), false},
+		{"same work under the dependent's ID", withDependent(wire), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSchedulerTestEnv(t)
+			generated := 0
+			e.mgr.cfg.PlanGenerator = planCompletionFunc(func(_ context.Context, prompt string) (string, error) {
+				generated++
+				if generated == 1 {
+					return encode(fixture.Original), nil
+				}
+				if !strings.Contains(prompt, "walking skeleton is not thin") {
+					t.Fatal("refinement omitted the retained review")
+				}
+				return encode(tc.refined), nil
+			})
+			e.mgr.cfg.PlanReviewer = fixedPlanCompletion(string(review))
+			if err := os.WriteFile(filepath.Join(e.dir, "INTENT.md"), []byte("Deliver"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			result, err := e.mgr.Plan(context.Background(), PlanRequest{IntentFile: "INTENT.md", NoValidate: true, AutoImport: true, Review: true, RequestID: "siivous-excerpts"})
+			if generated != 2 {
+				t.Fatalf("refinement not reached: %d generations, %v", generated, err)
+			}
+			var tasks int
+			if err := e.mgr.state.GetDB().QueryRow(`SELECT COUNT(*) FROM tasks`).Scan(&tasks); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.accepted {
+				if err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-058-003 around a retained human boundary") {
+					t.Fatalf("lost dependent not refused: %+v, %v", result, err)
+				}
+				if tasks != 0 {
+					t.Fatalf("refused refinement imported %d tasks", tasks)
+				}
+				return
+			}
+			if err != nil || !result.Valid || tasks != len(tc.refined) {
+				t.Fatalf("same work refused: %+v, %d tasks, %v", result, tasks, err)
+			}
+		})
+	}
+}
+
+// Each correction the replay depends on, removed through a build overlay (the
+// candidate file is never written), must turn its own case red.
+func TestReviewedPlanSiivousReplayFailsWithoutTheCorrection(t *testing.T) {
+	source, err := filepath.Abs("../../internal/planner/human_boundary.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, control := range []struct{ name, old, replacement, red string }{
+		{"reused ID check", "if next != nil && t.Mode != TaskModeHITL &&", "if false && next != nil && t.Mode != TaskModeHITL &&", "unrelated_work_under_the_dependent's_ID"},
+		{"replacement proof", "if dependent && !needed && replaced {", "if _ = replaced; dependent && !needed {", "as_refined_at_event_46"},
+	} {
+		t.Run(control.name, func(t *testing.T) {
+			if strings.Count(string(raw), control.old) != 1 {
+				t.Fatal("removal control no longer matches")
+			}
+			dir := t.TempDir()
+			replacement, overlayPath := filepath.Join(dir, "human_boundary.go"), filepath.Join(dir, "overlay.json")
+			if err := os.WriteFile(replacement, []byte(strings.Replace(string(raw), control.old, control.replacement, 1)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			overlay, err := json.Marshal(map[string]any{"Replace": map[string]string{source: replacement}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(overlayPath, overlay, 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+			defer cancel()
+			output, err := exec.CommandContext(ctx, "go", "test", "-buildvcs=false", "-overlay", overlayPath, "-run", "^TestReviewedPlanRefinementReplaysSiivousExcerpts$", "-count=1", "-v", ".").CombinedOutput()
+			var verdicts []string
+			for _, line := range strings.Split(string(output), "\n") {
+				if line = strings.TrimSpace(line); strings.HasPrefix(line, "--- ") {
+					verdicts = append(verdicts, line)
+				}
+			}
+			summary := strings.Join(verdicts, "\n")
+			// Exactly the parent and the one guarded case fail, by assertion.
+			if ctx.Err() != nil || err == nil || strings.Count(summary, "--- FAIL") != 2 ||
+				!strings.Contains(summary, "--- FAIL: TestReviewedPlanRefinementReplaysSiivousExcerpts/"+control.red+" ") ||
+				!strings.Contains(string(output), "lost dependent not refused") {
+				t.Fatalf("removal was not detected: %v\n%s", err, output)
+			}
+			t.Logf("correction removed:\n%s", summary)
 		})
 	}
 }
