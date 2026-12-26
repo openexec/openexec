@@ -184,7 +184,8 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 			// refinement replaced it. The plan structure decides, never the
 			// review's prose: a review citing the ID to describe a problem is
 			// not asking for its removal. A drop nothing replaces is loss and
-			// stays refused, as is any task the boundary itself needs.
+			// stays refused. A task the boundary itself needs never goes this
+			// way; whether it may be dropped is foldedNeighbours' decision.
 			// The same ID is not the same work: a dependent of the boundary
 			// whose ID now names a task that no longer carries its
 			// description (its title when it has none) is unrelated work that took the ID, and the original
@@ -323,7 +324,10 @@ func preserveHumanBoundaries(original, refined *ProjectPlan) error {
 // and maps each to the automatic task that took it over: a task that waited on
 // the removed one and now waits on everything the removed one waited on, or
 // that names the removed id. A neighbour with no such task was dropped and maps
-// to "", so edges to it are removed. A human task is never folded or dropped.
+// to "", so edges to it are removed. A human task is never folded or dropped,
+// and neither is a direct dependent of one: that work waits on the owner's
+// answer and may go only when the refinement replaced it, which the retained
+// task check decides.
 func foldedNeighbours(original, refined *ProjectPlan, retained, present map[string]bool, renumbered map[string]string) map[string]string {
 	out := map[string]string{}
 	for _, s := range original.Stories {
@@ -332,6 +336,12 @@ func foldedNeighbours(original, refined *ProjectPlan, retained, present map[stri
 				continue
 			}
 			if _, moved := renumbered[x.ID]; moved {
+				continue
+			}
+			if slices.ContainsFunc(x.DependsOn, func(dep string) bool {
+				h, _, _ := findTaskAnywhere(original, dep)
+				return h != nil && h.Mode == TaskModeHITL
+			}) {
 				continue
 			}
 			var xdeps []string
@@ -368,19 +378,17 @@ func foldedNeighbours(original, refined *ProjectPlan, retained, present map[stri
 }
 
 // droppedInPlace reports whether a dropped automatic neighbour x of story s may
-// simply go: its story is still in the plan and every human task next to it, in
-// whichever story, is still in its own original story under its own id. A boundary that moved, was renumbered
-// or lost its story is a restructuring whose neighbours cannot be judged here.
+// simply go: its story is still in the plan and every human task that waited on
+// it, in whichever story, is still in its own original story under its own id.
+// A boundary that moved, was renumbered or lost its story is a restructuring
+// whose neighbours cannot be judged here.
 func droppedInPlace(original, refined *ProjectPlan, s Story, x Task) bool {
 	if !slices.ContainsFunc(refined.Stories, func(rs Story) bool { return rs.ID == s.ID }) {
 		return false
 	}
 	for _, os := range original.Stories {
 		for _, h := range os.Tasks {
-			if h.Mode != TaskModeHITL {
-				continue
-			}
-			if !slices.Contains(h.DependsOn, x.ID) && !slices.Contains(x.DependsOn, h.ID) {
+			if h.Mode != TaskModeHITL || !slices.Contains(h.DependsOn, x.ID) {
 				continue
 			}
 			_, home, n := findTaskAnywhere(refined, h.ID)

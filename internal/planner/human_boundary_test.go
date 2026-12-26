@@ -872,18 +872,22 @@ func TestHumanBoundaryRefinementMayDropNeighbourAcrossStories(t *testing.T) {
 			t.Fatalf("boundary lost: %+v", h)
 		}
 	})
-	t.Run("automatic task after the boundary is dropped from another story", func(t *testing.T) {
-		o := original()
-		o.Stories[0].Tasks = append(o.Stories[0].Tasks, Task{ID: "T-US-058-003", Mode: TaskModeAFK, DependsOn: []string{"T-US-059-001"}})
-		next := original()
-		next.Stories[0].Tasks = next.Stories[0].Tasks[:2]
-		b, _ := json.Marshal(next)
-		got, err := New(&mockProvider{response: string(b)}).RefinePlan(context.Background(), "intent", o, &PlanReview{Assessment: "drop"})
-		if err != nil {
-			t.Fatalf("refused: %v", err)
-		}
-		check(t, got)
-	})
+	// Work waiting on the owner's answer is not a plain drop: nothing replaces
+	// it, so it is refused even from another story, and even when a survivor
+	// merely names its id.
+	for name, note := range map[string]string{"dropped": "", "only named by a survivor": "see T-US-058-003", "copied into a survivor without its check": "Record the answer, was T-US-058-003"} {
+		t.Run("dependent of the boundary in another story is refused when "+name, func(t *testing.T) {
+			o := original()
+			o.Stories[0].Tasks = append(o.Stories[0].Tasks, Task{ID: "T-US-058-003", Title: "Record", Description: "Record the answer", Mode: TaskModeAFK, VerificationScript: "go test ./record", DependsOn: []string{"T-US-059-001"}})
+			next := original()
+			next.Stories[0].Tasks[1].Description = note
+			b, _ := json.Marshal(next)
+			got, err := New(&mockProvider{response: string(b)}).RefinePlan(context.Background(), "intent", o, &PlanReview{Assessment: "drop"})
+			if err == nil || !strings.Contains(err.Error(), "refinement removed task T-US-058-003 around a retained human boundary") {
+				t.Fatalf("want removal refusal, got %+v, %v", got, err)
+			}
+		})
+	}
 	t.Run("boundary moved to a third story is still refused", func(t *testing.T) {
 		p := original()
 		h := p.Stories[1].Tasks[0]
