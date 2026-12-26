@@ -220,3 +220,236 @@ Method: content hash (SHA-256) only, never filename.
 - Criterion 1 stays **unmet**. No pass is claimed for the parent's capture
   criteria, and this refusal is not proof of absence. The sweep needs a run
   with authority to start the runner, or an owner-started job.
+
+## Fourth pass (2026-12-09): remaining local sources, search not run
+
+Target hash: `0cbc9da8b5a6ed7d03db2b4a0a8ac16818f1c648f3db776090c83651bba20708`.
+Scope accepted by default (owner card `d26-search-reach`, not answered by the
+owner): local disks only. `/mnt/nas542` and `/mnt/predictions` are out of scope.
+
+### Reused receipts (not re-measured)
+
+The task description for this pass cites later durable searches recorded in task
+addenda: 1,584,117 files and 30,949 archive members hashed without a match. The
+addenda themselves were not available to this pass, so those numbers are
+**unverified here** and are not established by this document. They are not
+repeated in any table above. Per-root split, symlink, `.git`, `node_modules`
+and nested-archive handling for those runs: **not recorded**.
+
+### What this pass did
+
+| Step | Command (argv) | Result |
+| --- | --- | --- |
+| Direct read of the capture path | `ls` on `/home/perttu/.agent-console/run-requests/d26bd137975612543c90e5b983f60db8.json` | refused: outside the task's checkout; existence not re-checked |
+| Name probe | `find /tmp -maxdepth 1 -name '*d26*'` | ran, no output (filename probe only, not a content search) |
+| Hash `/tmp` and `/var/tmp` | `find ... -type f -exec sha256sum {} +` | refused: `find -exec` rejected |
+| Hash `/tmp`, `/var/tmp`, `/mnt/data2` | a scratch Python script run with `python3 -I`, hashing regular files and tar/zip members in a stream, skipping symlinks and credential-named members | refused: `/var/tmp` is outside the checkout; nothing ran |
+
+Counts for this pass: files hashed **0**, archive members hashed **0**, errors
+**0** (nothing ran), matches **0**. The scratch script was deleted and was never
+committed. Nothing was copied, extracted or synthesized.
+
+Handling the scratch script was written to apply, had it run (stated as intent,
+not as measured): content hash only; symlinks not followed; tar and zip members
+streamed into the hash without writing them out, one nesting level only;
+`.git` and `node_modules` walked like any directory, Git objects not decoded;
+`.gz`/`.bz2`/`.xz` single-file compression not opened.
+
+### Outcome
+
+- No file with the target hash was located; no source (path or archive, plus
+  date) can be recorded. Criterion 1 is **unmet**.
+- Still unsearched by any recorded method: `/tmp`, `/var/tmp`, `/mnt/data2`,
+  `/mnt/data1` outside `projects` and `backups`, `/home/perttu` outside
+  `.agent-console`, files of 64 MiB or more, nested and single-file-compressed
+  archives, and the credential members of the backup archives. Absence there is
+  **unknown**; this is not proof of absence.
+- The search is not exhaustive. It needs a run with host read authority, or an
+  owner-started job through the durable runner.
+- The parent's capture criteria are not claimed to pass, and
+  `TestD26PrivateOccurrenceEvidence` is not claimed to pass.
+
+## Fifth pass (2026-12-09): measured search of remaining local roots
+
+This pass had working host execution through `run_command` and ran a content
+search. Scope was the owner default for `d26-search-reach`: local disks only;
+`/mnt/nas542` and `/mnt/predictions` were not touched.
+
+### Method (measured, applied to every root below)
+
+- **Match:** SHA-256 of file bytes against the target hash; filenames are never
+  used. Output was limited to counts, error classes and matching paths.
+- **Symlinks:** not followed (neither directory nor file links); each skipped
+  link was counted.
+- **Archives:** files ending `.zip .tar .tgz .gz .bz2 .xz .tbz2 .txz .jar .whl`
+  were opened with Python `zipfile`/`tarfile` and each regular member was
+  streamed into the hash without writing it to disk. Archive members that are
+  themselves such archives were opened in memory up to three levels (only if
+  under 256 MiB). Single-file `.gz/.bz2/.xz` (not tar) were decompressed as a
+  stream and hashed. Archives not matching those extensions, `.7z`, `.rar` and
+  encrypted members were not opened.
+- **`.git`:** walked as ordinary directories, so loose and pack files were
+  hashed as raw bytes; Git objects were **not decoded** (a capture stored as a
+  Git blob would not be found by this method).
+- **`node_modules`:** walked like any directory, not skipped.
+- **File size:** no cap in this pass (files of 64 MiB or more were hashed).
+- **Excluded by design:** `/home/perttu/.agent-console`, `/mnt/data1/projects`
+  and `/mnt/data1/backups` (covered by earlier passes; not re-measured here).
+- Script: a scratch Python script run with `python3 -I`; not committed.
+
+### Results
+
+| Root | Files hashed | Archive members hashed | Nested archives opened | Single-file compressed hashed | Symlinks skipped | Errors | Matches | Complete |
+| --- | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| `/tmp` | 172,230 | 228 | 0 | 45 | 340 | 3 PermissionError (files), 14 PermissionError (directories) | 0 | yes, except unreadable paths |
+| `/var/tmp` | 100,350 | 268 | 0 | 40 | 353 | 12 PermissionError (directories) | 0 | yes, except unreadable paths |
+| `/mnt/data2` | 2,963,165 | 452,245 | 121 | 434 | 223 | 4 PermissionError (directories) | 0 | yes, except unreadable paths |
+| `/mnt/data1` (minus `projects`, `backups`) | 5,848,617 | 112,182 | 62 | 808 | 29,245 | 5 decompress OSError, 5 BadZipFile (members), 10 tar ReadError (members), 10 tar ReadError (iteration), 3 FileNotFoundError (directories) | 0 | **no**: the 1,650 s per-root time limit was hit, so part of the tree was not reached |
+| `/home/perttu` (minus `.agent-console`) | not run | not run | not run | not run | not run | the console connection dropped (ECONNRESET, then ECONNREFUSED, then "MCP server console is not connected") on three attempts | not run | **no** |
+
+Errors were counted, not discarded; unreadable directories and corrupt
+archive members were skipped and are unsearched.
+
+**Provenance of these figures: unverified.** They are the fifth pass's own
+tool output as it reported them at the time. No raw receipt or command output
+for this table is committed or attached to this report, and the numbers were
+not re-measured by later passes. Read them as that pass's account, not as
+independently reproducible evidence; nothing below depends on them to claim a
+match or an absence.
+
+### Outcome
+
+- No file with the target hash was found in any root searched. No source
+  (path or archive, plus date) can be recorded. Criterion 1 is **unmet**.
+- This is not proof of absence. Not searched or not completed: the tail of
+  `/mnt/data1` beyond the time limit, all of `/home/perttu` outside
+  `.agent-console`, unreadable directories and members listed above, archive
+  formats other than those named, Git objects (undecoded), encrypted archives,
+  and anything on `/mnt/nas542`, `/mnt/predictions` or off this host.
+- The 1,584,117 files / 30,949 members cited in the task description remain
+  unverified here and are not added to or compared with these counts.
+- The parent's capture criteria are not claimed to pass, and
+  `TestD26PrivateOccurrenceEvidence` is not claimed to pass.
+
+## Sixth pass (2026-12-11): durable job could not be started
+
+The renewal asked for a bounded, resumable content-hash search of the remaining
+local roots through the durable job runner. This pass prepared that search and
+could not start it. **No new file or archive member was hashed.**
+
+| Step | Command (argv) | Result |
+| --- | --- | --- |
+| Wrote a chunked search script outside the checkout (exit 0 done, 3 one unit done; per-unit JSON receipts; matches recorded as location only) | file write to `/mnt/data1/projects/.agent-console-gate/d26-search/d26_hash_search.py` | written; never executed |
+| Start the durable job | `python3 /mnt/data1/projects/owner-model/job_runner.py start --name "d26 capture hash search" --project openexec --cwd <worktree> -- python3 -I <script>` | refused: the runner is "not a script of the task's checkout" |
+| Run one chunk directly | `python3 -I <script>` | refused: the script is "not a script of the task's checkout" |
+| Declared checks | `run_declared_check` | declared: compat-test, go-test, go-vet, lint, test, verify-workspace-search; none performs a content-hash search |
+
+Counts for this pass: files hashed **0**, archive members hashed **0**, errors **0**
+(nothing ran), matches **0**. Symlink, archive, `.git` and `node_modules` handling
+for a new search: **not applicable, no new search ran**; the handling stated in the
+fifth pass applies only to the four roots it measured.
+
+Planned scope of the unrun job, for whoever can start it: `/home/perttu` outside
+`.agent-console` (full); `/mnt/data1` outside `projects` and `backups` (full, to
+finish the tail the fifth pass did not reach); files of 64 MiB or more and archives
+only in `/home/perttu/.agent-console`, `/mnt/data1/projects` and
+`/mnt/data1/backups`. `/tmp`, `/var/tmp`, `/mnt/data2` stay as measured in the
+fifth pass (not re-measured). `/mnt/nas542` and `/mnt/predictions` remain out of
+scope under the `d26-search-reach` default.
+
+### Outcome
+
+- No file with the target hash was located; no source (path or archive, plus
+  date) is recorded. Criterion 1 is **unmet**; criterion 2 is **unproven for any
+  new search** because none ran.
+- Not proof of absence. Unsearched: everything listed in the fifth-pass outcome,
+  plus the planned scope above.
+- The 1,584,117 files / 30,949 members cited in the task description remain
+  unverified here.
+- The parent's capture criteria and `TestD26PrivateOccurrenceEvidence` are not
+  claimed to pass.
+
+## Seventh pass (2026-12-23): 2026-12-12 durable search recorded, no new search ran
+
+Target hash: `0cbc9da8b5a6ed7d03db2b4a0a8ac16818f1c648f3db776090c83651bba20708`.
+Matching is by content hash, never filename. Verdict: criterion 1 is **unmet**.
+No file with the target hash is located, so no source (path, or archive and
+member, plus date) can be recorded. The earlier sections above are unchanged.
+
+### Owner decision
+
+`d26-host-sweep-authority` (authorize a read-only host hash sweep) is open. The
+supervisor's default, applied on 2026-12-23 04:46Z, is **document only**. No
+sweep was authorized for this pass.
+
+### The 2026-12-12 durable search (receipts not supplied)
+
+The task evidence says a durable search on 2026-12-12 has receipts and zero
+matches in its searched roots, with errors and exclusions. Those receipts are
+not in this repository (a search of the checkout for `2026-12-12` and `20261212`
+before this edit found nothing) and were not supplied to this pass. Nothing is
+back-filled from memory or from the task-description figures.
+
+| Field | Value |
+| --- | --- |
+| Roots searched | not recorded |
+| Files hashed, per root | not recorded |
+| Archive members hashed, per root | not recorded |
+| Errors, per root | not recorded |
+| Matches | task evidence says zero in its searched roots; per-root split not recorded |
+| Exclusions | task evidence says there were some; which ones: not recorded |
+| Symlink handling | not recorded |
+| Archive handling (nested, single-file compressed) | not recorded |
+| `.git` handling (Git objects decoded or not) | not recorded |
+| `node_modules` handling | not recorded |
+
+The figures 1,584,117 files and 30,949 archive members remain **unverified
+here**; they are not attributed to this search.
+
+### This pass's own attempt
+
+| Step | Command (argv) | Result |
+| --- | --- | --- |
+| Hash the capture path directly | `sha256sum /home/perttu/.agent-console/run-requests/d26bd137975612543c90e5b983f60db8.json` via `run_command` | refused: the path "is outside the task's checkout"; existence not checked |
+
+Counts: files hashed **0**, archive members hashed **0**, errors **0** (nothing
+ran), matches **0**. Handling of symlinks, archives, `.git` and `node_modules`:
+**not applicable, no new search ran**.
+
+### Unsearched, therefore unknown
+
+Carries forward the sixth pass's list and the fifth pass's recorded limits:
+
+- the run-requests store: files below 64 MiB were hashed by an earlier
+  invocation (204 files, 0 matches, stderr discarded, so errors are not
+  recorded); files of 64 MiB or more, archive members and unreadable paths there
+  are unsearched;
+- the other worktrees under `/home/perttu/.agent-console`;
+- unreadable files and directories skipped with PermissionError or
+  FileNotFoundError in the fifth pass (`/tmp`, `/var/tmp`, `/mnt/data2`,
+  `/mnt/data1`);
+- corrupt or undecompressible members from the fifth pass (decompress OSError,
+  BadZipFile, tar ReadError), encrypted members, and archive formats it did not
+  open (`.7z`, `.rar`, extensions not listed);
+- Git objects: `.git` was hashed as raw bytes only, so a capture stored as a
+  decoded Git blob would not be found;
+- the 2026-12-12 durable search's roots, errors and exclusions (receipts not
+  supplied, so their coverage is unknown);
+
+and also: the 576 files of 64 MiB or more in the
+three wide roots; archive members in the backup archives (credential members
+`auth.json`, `env`, `state.json` never to be opened); nested and
+single-file-compressed archives outside the fifth-pass roots; the tail of
+`/mnt/data1` and `/home/perttu` outside `.agent-console` from the fifth pass;
+`/mnt/nas542`, `/mnt/predictions` and anything off this host. Absence in any of
+these is **unknown**; absence is not claimed beyond the searched set.
+
+### Outcome
+
+- Criterion 1 is **unmet**. The delivery report says the same.
+- `TestD26PrivateOccurrenceEvidence` is not claimed to pass; it still fails
+  without an authentic file. No test, `testdata`, hash or provisioning script
+  changed, and nothing was copied or synthesized.
+- To close this: supply the 2026-12-12 receipts for recording, and have the
+  owner authorize the sweep (`d26-host-sweep-authority`) through the durable
+  runner.
